@@ -1,0 +1,124 @@
+import { API_BASE_URL } from '../config/constants';
+
+async function parseJsonResponse(res) {
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    const message = data?.message || `Request failed with status ${res.status}`;
+    throw new Error(message);
+  }
+
+  return data?.payload;
+}
+
+export async function requestPresignedUpload({
+  videoId,
+  title,
+  description,
+  originalFileName,
+  mimeType,
+  fileSize,
+  checksumSha256,
+}) {
+  const res = await fetch(`${API_BASE_URL}/videos/presigned-url`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      videoId,
+      title,
+      description,
+      originalFileName,
+      mimeType,
+      fileSize,
+      checksumSha256,
+    }),
+  });
+
+  return parseJsonResponse(res);
+}
+
+export function uploadFileToS3({
+  uploadUrl,
+  file,
+  requiredHeaders,
+  onProgress,
+  signal,
+}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl, true);
+
+    Object.entries(requiredHeaders || {}).forEach(([header, value]) => {
+      xhr.setRequestHeader(header, value);
+    });
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onProgress === 'function') {
+        const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
+        onProgress({
+          loaded: event.loaded,
+          total: event.total,
+          percent,
+        });
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve({ status: xhr.status, etag: xhr.getResponseHeader('ETag') });
+      } else {
+        reject(
+          new Error(
+            `Direct S3 upload rejected (HTTP ${xhr.status}). Check file integrity or CORS settings.`
+          )
+        );
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new Error(
+          'Network error while uploading to S3. Please check your connection and S3 CORS configuration.'
+        )
+      );
+    };
+
+    xhr.onabort = () => {
+      reject(new Error('Upload was cancelled.'));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        xhr.abort();
+        return;
+      }
+      signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    }
+
+    xhr.send(file);
+  });
+}
+
+export async function completeVideoUpload(videoId) {
+  const res = await fetch(`${API_BASE_URL}/videos/${encodeURIComponent(videoId)}/complete`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+  return parseJsonResponse(res);
+}
+
+export async function failVideoUpload(videoId, reason) {
+  const res = await fetch(`${API_BASE_URL}/videos/${encodeURIComponent(videoId)}/fail`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+
+  return parseJsonResponse(res);
+}

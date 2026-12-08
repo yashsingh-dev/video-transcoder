@@ -2,23 +2,38 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
-  Check,
+  AlertTriangle,
   CheckCircle2,
   Film,
-  Play,
+  Loader2,
   RotateCcw,
-  Sparkles,
+  ShieldCheck,
   Trash2,
   UploadCloud,
+  XCircle,
 } from 'lucide-react';
-import { ABR_LADDER } from '../data/mockVideos';
-
-const TOTAL_CHUNKS = 20;
+import {
+  ACCEPT_VIDEO_ATTR,
+  MAX_VIDEO_SIZE_BYTES,
+  MAX_VIDEO_SIZE_MB,
+  MIN_VIDEO_SIZE_BYTES,
+  SUPPORTED_FORMAT_LABELS,
+  resolveAllowedMimeType,
+} from '../config/constants';
+import { computeFileSha256Base64, generateVideoId } from '../utils/videoId';
+import {
+  completeVideoUpload,
+  failVideoUpload,
+  requestPresignedUpload,
+  uploadFileToS3,
+} from '../services/videoApi';
 
 function formatFileSize(bytes) {
-  if (!bytes || bytes === 0) return '0 MB';
-  const mb = bytes / (1024 * 1024);
-  if (mb < 1) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (!bytes || bytes === 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  const mb = kb / 1024;
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
   return `${mb.toFixed(1)} MB`;
 }
@@ -33,52 +48,90 @@ export default function UploadStudio({
   onStageIndexChange,
   onChunkProgress,
   onResolutionsChange,
-  completedResolutions,
   onUploadComplete,
-  onWatchVideo,
   lastUploadedVideo,
 }) {
   const fileInputRef = useRef(null);
-  const timersRef = useRef([]);
+  const abortControllerRef = useRef(null);
 
   const [selectedFile, setSelectedFile] = useState(null);
+  const [resolvedMimeType, setResolvedMimeType] = useState('');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [fileError, setFileError] = useState('');
+  const [uploadError, setUploadError] = useState('');
   const [uploadPercent, setUploadPercent] = useState(0);
-  const [currentChunk, setCurrentChunk] = useState(0);
+  const [uploadedBytes, setUploadedBytes] = useState(0);
+  const [activeVideoId, setActiveVideoId] = useState('');
 
-  const clearAllTimers = () => {
-    timersRef.current.forEach((id) => {
-      clearTimeout(id);
-      clearInterval(id);
-    });
-    timersRef.current = [];
-  };
+  const isUploadActive =
+    uploadPhase === 'preparing' ||
+    uploadPhase === 'uploading' ||
+    uploadPhase === 'verifying';
+
+  // Trigger Chrome / browser native confirmation dialog if user tries to close or reload mid-upload
+  useEffect(() => {
+    if (!isUploadActive) return undefined;
+
+    const handleBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isUploadActive]);
 
   useEffect(() => {
-    return () => clearAllTimers();
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
   }, []);
 
   const handleFileSelection = (fileList) => {
+    if (uploadPhase !== 'idle') return;
     setFileError('');
+    setUploadError('');
+
     if (!fileList || fileList.length === 0) return;
 
     if (fileList.length > 1) {
       setFileError(
-        'Strict single-file mode: only one video can be uploaded at a time. Please drop a single file.'
+        'Strict single-file mode: only one video can be uploaded at a time. Please select a single file.'
       );
       return;
     }
 
     const file = fileList[0];
-    if (file.type && !file.type.startsWith('video/')) {
-      setFileError('Unsupported file type. Please select a valid video file (MP4, MOV, WebM).');
+    const mimeType = resolveAllowedMimeType(file);
+    if (!mimeType) {
+      setFileError(
+        `Unsupported video format. Allowed formats: ${SUPPORTED_FORMAT_LABELS}.`
+      );
+      return;
+    }
+
+    if (file.size < MIN_VIDEO_SIZE_BYTES) {
+      setFileError(
+        `Video file is too small (minimum ${formatFileSize(MIN_VIDEO_SIZE_BYTES)}).`
+      );
+      return;
+    }
+
+    if (file.size > MAX_VIDEO_SIZE_BYTES) {
+      setFileError(
+        `Video file exceeds the maximum limit of ${MAX_VIDEO_SIZE_MB} MB.`
+      );
       return;
     }
 
     setSelectedFile(file);
+    setResolvedMimeType(mimeType);
     if (!title.trim()) {
       setTitle(stripExtension(file.name));
     }
@@ -93,7 +146,9 @@ export default function UploadStudio({
   };
 
   const handleRemoveFile = () => {
+    if (uploadPhase !== 'idle') return;
     setSelectedFile(null);
+    setResolvedMimeType('');
     setFileError('');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -101,13 +156,16 @@ export default function UploadStudio({
   };
 
   const handleReset = () => {
-    clearAllTimers();
+    if (isUploadActive) return;
     setSelectedFile(null);
+    setResolvedMimeType('');
     setTitle('');
     setDescription('');
     setFileError('');
+    setUploadError('');
     setUploadPercent(0);
-    setCurrentChunk(0);
+    setUploadedBytes(0);
+    setActiveVideoId('');
     onResolutionsChange([]);
     onChunkProgress(null);
     onStageIndexChange(-1);
@@ -117,98 +175,106 @@ export default function UploadStudio({
     }
   };
 
-  const startSimulatedUpload = (e) => {
-    e.preventDefault();
-    if (!selectedFile || !title.trim() || uploadPhase !== 'idle') return;
-
-    clearAllTimers();
-    setFileError('');
-    setUploadPercent(0);
-    setCurrentChunk(1);
-    onResolutionsChange([]);
-    onPhaseChange('uploading');
-    onStageIndexChange(0);
-    onChunkProgress({ current: 1, total: TOTAL_CHUNKS });
-
-    // Stage 1: Chunked Upload (0 -> 100% over ~2.2s)
-    let chunk = 1;
-    const uploadInterval = setInterval(() => {
-      chunk += 1;
-      const pct = Math.min(100, Math.round((chunk / TOTAL_CHUNKS) * 100));
-      setCurrentChunk(Math.min(chunk, TOTAL_CHUNKS));
-      setUploadPercent(pct);
-      onChunkProgress({ current: Math.min(chunk, TOTAL_CHUNKS), total: TOTAL_CHUNKS });
-
-      if (chunk >= TOTAL_CHUNKS) {
-        clearInterval(uploadInterval);
-
-        // Stage 2: Job Queuing (202 Accepted)
-        onPhaseChange('queuing');
-        onStageIndexChange(1);
-        onChunkProgress(null);
-
-        const queueTimer = setTimeout(() => {
-          // Stage 3: Multi-Quality ABR Transcoding
-          onPhaseChange('transcoding');
-          onStageIndexChange(2);
-
-          let resIdx = 0;
-          const resInterval = setInterval(() => {
-            resIdx += 1;
-            const nextResolutions = ABR_LADDER.slice(0, resIdx);
-            onResolutionsChange(nextResolutions);
-
-            if (resIdx >= ABR_LADDER.length) {
-              clearInterval(resInterval);
-
-              // Stage 4: HLS Packaging
-              onPhaseChange('packaging');
-              onStageIndexChange(3);
-
-              const packTimer = setTimeout(() => {
-                // Stage 5: Ready for Adaptive Streaming
-                onStageIndexChange(4);
-
-                const newVideo = {
-                  id: `vid-${Date.now()}`,
-                  title: title.trim(),
-                  description:
-                    description.trim() ||
-                    'Uploaded via StreamForge Studio. Packaged into multi-bitrate HLS segments with master.m3u8 manifest.',
-                  duration: '02:45',
-                  durationSeconds: 165,
-                  thumbnail:
-                    'https://images.unsplash.com/photo-1536240478700-b869070f9279?auto=format&fit=crop&w=960&q=80',
-                  fallbackGradient: 'from-sky-950 via-slate-900 to-zinc-950',
-                  resolutions: [...ABR_LADDER],
-                  maxResolution: '1080p HLS',
-                  uploadedAt: 'Just now',
-                  views: '1',
-                  codec: 'H.264 / AAC',
-                  fileSize: formatFileSize(selectedFile.size),
-                  isNew: true,
-                };
-
-                const doneTimer = setTimeout(() => {
-                  onPhaseChange('done');
-                  onStageIndexChange(5);
-                  onUploadComplete(newVideo);
-                }, 550);
-                timersRef.current.push(doneTimer);
-              }, 750);
-              timersRef.current.push(packTimer);
-            }
-          }, 340);
-          timersRef.current.push(resInterval);
-        }, 650);
-        timersRef.current.push(queueTimer);
-      }
-    }, 105);
-
-    timersRef.current.push(uploadInterval);
+  const handleCancelUpload = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
   };
 
-  const canSubmit = Boolean(selectedFile && title.trim() && uploadPhase === 'idle');
+  const startUpload = async (e) => {
+    e.preventDefault();
+    if (!selectedFile || !resolvedMimeType || !title.trim() || uploadPhase !== 'idle') {
+      return;
+    }
+
+    setFileError('');
+    setUploadError('');
+    setUploadPercent(0);
+    setUploadedBytes(0);
+    onResolutionsChange([]);
+
+    let generatedVideoId = '';
+    let sessionCreatedOnBackend = false;
+
+    try {
+      onPhaseChange('preparing');
+      onStageIndexChange(0);
+      onChunkProgress({ label: 'Hashing & signing URL', percent: 0 });
+
+      generatedVideoId = await generateVideoId();
+      setActiveVideoId(generatedVideoId);
+
+      const checksumSha256 = await computeFileSha256Base64(selectedFile);
+
+      const presignPayload = await requestPresignedUpload({
+        videoId: generatedVideoId,
+        title: title.trim(),
+        description: description.trim(),
+        originalFileName: selectedFile.name,
+        mimeType: resolvedMimeType,
+        fileSize: selectedFile.size,
+        checksumSha256,
+      });
+
+      sessionCreatedOnBackend = true;
+      onPhaseChange('uploading');
+      onChunkProgress({ label: 'Direct S3 PUT', percent: 0 });
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      await uploadFileToS3({
+        uploadUrl: presignPayload.uploadUrl,
+        file: selectedFile,
+        requiredHeaders: presignPayload.requiredHeaders,
+        signal: controller.signal,
+        onProgress: ({ loaded, percent }) => {
+          setUploadedBytes(loaded);
+          setUploadPercent(percent);
+          onChunkProgress({ label: 'Direct S3 PUT', percent });
+        },
+      });
+
+      abortControllerRef.current = null;
+      onPhaseChange('verifying');
+      onChunkProgress({ label: 'Verifying S3 object', percent: 100 });
+
+      const completedPayload = await completeVideoUpload(generatedVideoId);
+      const savedVideo = completedPayload?.video;
+
+      onPhaseChange('done');
+      onStageIndexChange(1);
+      onChunkProgress(null);
+
+      onUploadComplete({
+        id: savedVideo?.videoId || generatedVideoId,
+        videoId: savedVideo?.videoId || generatedVideoId,
+        title: savedVideo?.title || title.trim(),
+        description: savedVideo?.description || description.trim(),
+        s3Key: savedVideo?.s3Key || presignPayload?.video?.s3Key,
+        status: savedVideo?.status || 'uploaded',
+        fileSize: formatFileSize(selectedFile.size),
+        mimeType: resolvedMimeType,
+        uploadedAt: 'Just now',
+      });
+    } catch (err) {
+      abortControllerRef.current = null;
+      const reason = err?.message || 'Video upload failed.';
+      setUploadError(reason);
+      onPhaseChange('failed');
+      onChunkProgress(null);
+
+      if (sessionCreatedOnBackend && generatedVideoId) {
+        try {
+          await failVideoUpload(generatedVideoId, reason);
+        } catch {
+          // Best-effort status sync
+        }
+      }
+    }
+  };
+
+  const canSubmit = Boolean(selectedFile && resolvedMimeType && title.trim() && uploadPhase === 'idle');
 
   return (
     <section className="flex flex-col rounded-2xl border border-white/[0.08] bg-[#12141A] p-5 sm:p-7">
@@ -219,16 +285,15 @@ export default function UploadStudio({
             Upload Studio
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Ingest a single source video to generate an adaptive{' '}
-            <span className="font-mono text-xs text-zinc-300">master.m3u8</span> HLS ladder. Only{' '}
-            <strong className="font-medium text-zinc-200">one video</strong> can be uploaded at a
-            time.
+            Upload a single video directly to S3 via a signed{' '}
+            <span className="font-mono text-xs text-zinc-300">PUT</span> URL (max{' '}
+            <strong className="font-medium text-zinc-200">{MAX_VIDEO_SIZE_MB} MB</strong>).
           </p>
         </div>
 
         <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#181B23] px-3 py-1 font-mono text-[11px] text-zinc-300">
           <Film className="h-3.5 w-3.5 text-sky-400" />
-          Single-File Queue
+          Single-Video Mode
         </span>
       </div>
 
@@ -243,7 +308,7 @@ export default function UploadStudio({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.22 }}
-              onSubmit={startSimulatedUpload}
+              onSubmit={startUpload}
               className="space-y-5"
             >
               {/* Dropzone */}
@@ -268,7 +333,7 @@ export default function UploadStudio({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="video/*"
+                  accept={ACCEPT_VIDEO_ATTR}
                   onChange={(e) => handleFileSelection(e.target.files)}
                   className="sr-only"
                   id="video-file-input"
@@ -287,7 +352,7 @@ export default function UploadStudio({
                       Drag &amp; drop your video file here
                     </p>
                     <p className="mt-1 text-xs text-zinc-400">
-                      MP4, MOV, MKV, or WebM &middot; Strict 1-file limit per upload
+                      {SUPPORTED_FORMAT_LABELS} &middot; Max {MAX_VIDEO_SIZE_MB} MB &middot; 1 file at a time
                     </p>
 
                     <button
@@ -310,7 +375,7 @@ export default function UploadStudio({
                             {selectedFile.name}
                           </p>
                           <p className="font-mono text-xs text-zinc-400 tabular-nums">
-                            {formatFileSize(selectedFile.size)} &middot; Ready for chunking
+                            {formatFileSize(selectedFile.size)} &middot; {resolvedMimeType}
                           </p>
                         </div>
                       </div>
@@ -337,7 +402,7 @@ export default function UploadStudio({
                 )}
               </div>
 
-              {/* Single-file constraint warning */}
+              {/* Validation Error */}
               {fileError && (
                 <motion.div
                   initial={{ opacity: 0, y: -4 }}
@@ -362,6 +427,7 @@ export default function UploadStudio({
                   <input
                     id="video-title"
                     type="text"
+                    maxLength={120}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="e.g., Alpine Dawn 4K Color Grade"
@@ -379,6 +445,7 @@ export default function UploadStudio({
                   <textarea
                     id="video-description"
                     rows={3}
+                    maxLength={1000}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="Describe the footage, frame rate, or encoding notes..."
@@ -399,14 +466,14 @@ export default function UploadStudio({
                   }`}
                 >
                   <UploadCloud className="h-4 w-4" />
-                  <span>Upload &amp; Transcode Video</span>
+                  <span>Upload Video to S3</span>
                 </button>
               </div>
             </motion.form>
           )}
 
-          {/* UPLOADING & QUEUING STATE */}
-          {(uploadPhase === 'uploading' || uploadPhase === 'queuing') && (
+          {/* ACTIVE UPLOAD STATES: preparing | uploading | verifying */}
+          {isUploadActive && (
             <motion.div
               key="uploading-state"
               initial={{ opacity: 0, scale: 0.98 }}
@@ -415,6 +482,20 @@ export default function UploadStudio({
               transition={{ duration: 0.25 }}
               className="flex min-h-[340px] flex-col items-center justify-center rounded-xl border border-sky-400/25 bg-[#0D1017] p-6 text-center"
             >
+              {/* Do Not Close Tab Warning */}
+              <div
+                role="status"
+                className="mb-6 flex w-full max-w-md items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-left text-xs text-amber-200"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <span>
+                  <strong className="font-semibold text-amber-100">
+                    Please do not close or refresh this tab while uploading.
+                  </strong>{' '}
+                  Your video is streaming directly to AWS S3.
+                </span>
+              </div>
+
               {/* Pulsing Upload Wave Icon */}
               <div className="relative flex h-20 w-20 items-center justify-center">
                 <motion.span
@@ -422,32 +503,35 @@ export default function UploadStudio({
                   transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}
                   className="absolute inset-0 rounded-full bg-sky-400/25"
                 />
-                <motion.span
-                  animate={{ scale: [1, 1.25, 1], opacity: [0.65, 0.1, 0.65] }}
-                  transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut', delay: 0.3 }}
-                  className="absolute inset-2 rounded-full bg-sky-400/20"
-                />
                 <div className="relative flex h-14 w-14 items-center justify-center rounded-full border border-sky-400/40 bg-sky-500/15 text-sky-300">
-                  <UploadCloud className="h-6 w-6" />
+                  {uploadPhase === 'uploading' ? (
+                    <UploadCloud className="h-6 w-6" />
+                  ) : (
+                    <Loader2 className="h-6 w-6 animate-spin" />
+                  )}
                 </div>
               </div>
 
               <h3 className="mt-5 text-base font-semibold text-zinc-100">
-                {uploadPhase === 'queuing'
-                  ? '202 Accepted — Enqueuing Transcode Job...'
-                  : title || selectedFile?.name}
+                {uploadPhase === 'preparing'
+                  ? 'Computing SHA-256 Checksum & Signing URL...'
+                  : uploadPhase === 'verifying'
+                    ? 'Verifying S3 Upload Integrity...'
+                    : title || selectedFile?.name}
               </h3>
 
-              <p className="mt-1 font-mono text-xs text-sky-300 tabular-nums">
-                {uploadPhase === 'queuing'
-                  ? 'Dispatching metadata to worker pool'
-                  : `Uploading chunk ${currentChunk}/${TOTAL_CHUNKS}...`}
-              </p>
+              {activeVideoId && (
+                <p className="mt-1.5 rounded-md border border-white/[0.08] bg-[#161922] px-2.5 py-0.5 font-mono text-[11px] text-zinc-400">
+                  ID: {activeVideoId}
+                </p>
+              )}
 
               {/* Progress Bar */}
               <div className="mt-6 w-full max-w-md">
                 <div className="mb-2 flex items-center justify-between font-mono text-xs tabular-nums">
-                  <span className="text-zinc-400">Multipart Binary Stream</span>
+                  <span className="text-zinc-400">
+                    {formatFileSize(uploadedBytes)} / {formatFileSize(selectedFile?.size || 0)}
+                  </span>
                   <span className="font-semibold text-zinc-100">{uploadPercent}%</span>
                 </div>
                 <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
@@ -459,78 +543,21 @@ export default function UploadStudio({
                   />
                 </div>
               </div>
-            </motion.div>
-          )}
 
-          {/* TRANSCODING & PACKAGING STATE */}
-          {(uploadPhase === 'transcoding' || uploadPhase === 'packaging') && (
-            <motion.div
-              key="transcoding-state"
-              initial={{ opacity: 0, scale: 0.98 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
-              transition={{ duration: 0.25 }}
-              className="flex min-h-[340px] flex-col items-center justify-center rounded-xl border border-amber-400/25 bg-[#0D1017] p-6 text-center"
-            >
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/15 text-amber-300">
-                <Sparkles className="h-6 w-6 animate-pulse" />
-              </div>
-
-              <h3 className="mt-4 text-base font-semibold text-zinc-100">
-                {uploadPhase === 'packaging'
-                  ? 'Generating HLS Manifest (master.m3u8)...'
-                  : 'Transcoding Adaptive Bitrate Ladder'}
-              </h3>
-              <p className="mt-1 text-xs text-zinc-400">
-                Encoding GOP-aligned <span className="font-mono text-zinc-300">.ts</span> segments
-                across 6 resolutions
-              </p>
-
-              {/* Sequential Resolution Badges */}
-              <div className="mt-6 grid w-full max-w-md grid-cols-3 gap-2.5 sm:grid-cols-6">
-                {ABR_LADDER.map((res) => {
-                  const isReady = completedResolutions.includes(res);
-                  return (
-                    <motion.div
-                      key={res}
-                      initial={false}
-                      animate={{
-                        scale: isReady ? [1, 1.08, 1] : 1,
-                      }}
-                      transition={{ duration: 0.3 }}
-                      className={`flex flex-col items-center justify-center rounded-xl border px-2 py-3 font-mono text-xs transition-colors ${
-                        isReady
-                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                          : 'border-white/[0.08] bg-[#161922] text-zinc-500'
-                      }`}
-                    >
-                      <span className="font-semibold">{res}</span>
-                      <span className="mt-1 text-[10px]">
-                        {isReady ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          'wait'
-                        )}
-                      </span>
-                    </motion.div>
-                  );
-                })}
-              </div>
-
-              {uploadPhase === 'packaging' && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="mt-5 inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-500/10 px-3.5 py-1.5 font-mono text-xs text-sky-300"
+              {uploadPhase === 'uploading' && (
+                <button
+                  type="button"
+                  onClick={handleCancelUpload}
+                  className="mt-6 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-200"
                 >
-                  <span className="h-1.5 w-1.5 animate-ping rounded-full bg-sky-400" />
-                  Writing master.m3u8 &amp; edge cache headers...
-                </motion.div>
+                  <XCircle className="h-3.5 w-3.5" />
+                  Cancel Upload
+                </button>
               )}
             </motion.div>
           )}
 
-          {/* DONE / SUCCESS STATE */}
+          {/* UPLOADED / SUCCESS STATE */}
           {uploadPhase === 'done' && (
             <motion.div
               key="done-state"
@@ -550,36 +577,42 @@ export default function UploadStudio({
               </motion.div>
 
               <h3 className="mt-5 text-lg font-semibold text-zinc-100">
-                Video Ready to Stream!
+                Video Uploaded to S3!
               </h3>
-              <p className="mt-1 max-w-sm text-xs leading-relaxed text-zinc-400">
+              <p className="mt-1 max-w-md text-xs leading-relaxed text-zinc-400">
                 <span className="font-medium text-zinc-200">
                   {lastUploadedVideo?.title || title}
                 </span>{' '}
-                has been packaged into 6 HLS quality levels and published to your Stream library.
+                passed SHA-256 &amp; metadata verification and is saved in MongoDB with status{' '}
+                <span className="font-mono text-emerald-300">
+                  {lastUploadedVideo?.status || 'uploaded'}
+                </span>
+                .
               </p>
 
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
-                {ABR_LADDER.map((res) => (
-                  <span
-                    key={res}
-                    className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300"
-                  >
-                    {res}
+              <div className="mt-5 w-full max-w-md space-y-2 rounded-xl border border-white/[0.08] bg-[#0A0E0C] p-3.5 text-left font-mono text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">Video ID</span>
+                  <span className="truncate text-zinc-200">
+                    {lastUploadedVideo?.videoId || activeVideoId}
                   </span>
-                ))}
+                </div>
+                {lastUploadedVideo?.s3Key && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-500">S3 Key</span>
+                    <span className="truncate text-sky-300">{lastUploadedVideo.s3Key}</span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-zinc-500">Integrity</span>
+                  <span className="inline-flex items-center gap-1 text-emerald-300">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    SHA-256 + Size + MIME Verified
+                  </span>
+                </div>
               </div>
 
               <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => lastUploadedVideo && onWatchVideo(lastUploadedVideo)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950 shadow-lg shadow-emerald-500/20 transition-colors hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>Watch in Stream</span>
-                </button>
-
                 <button
                   type="button"
                   onClick={handleReset}
@@ -589,6 +622,44 @@ export default function UploadStudio({
                   <span>Upload Another Video</span>
                 </button>
               </div>
+            </motion.div>
+          )}
+
+          {/* FAILED STATE */}
+          {uploadPhase === 'failed' && (
+            <motion.div
+              key="failed-state"
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              className="flex min-h-[340px] flex-col items-center justify-center rounded-xl border border-rose-500/30 bg-[#140D10] p-6 text-center"
+            >
+              <div className="flex h-16 w-16 items-center justify-center rounded-full border border-rose-400/40 bg-rose-500/15 text-rose-400">
+                <XCircle className="h-8 w-8" />
+              </div>
+
+              <h3 className="mt-5 text-lg font-semibold text-zinc-100">
+                Upload Failed
+              </h3>
+              <p className="mt-1.5 max-w-md text-xs leading-relaxed text-rose-200/90">
+                {uploadError || 'An unexpected error occurred during upload.'}
+              </p>
+
+              {activeVideoId && (
+                <p className="mt-3 rounded-md border border-white/[0.08] bg-black/30 px-2.5 py-1 font-mono text-[11px] text-zinc-400">
+                  ID: {activeVideoId} &middot; status: failed
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleReset}
+                className="mt-6 inline-flex items-center gap-2 rounded-xl border border-white/[0.12] bg-[#181B23] px-4 py-2.5 text-sm font-medium text-zinc-200 transition-colors hover:border-white/[0.22] hover:bg-[#202430]"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Try Again</span>
+              </button>
             </motion.div>
           )}
         </AnimatePresence>

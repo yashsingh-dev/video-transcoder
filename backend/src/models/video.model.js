@@ -1,0 +1,73 @@
+import mongoose from 'mongoose';
+import { CONSTANTS } from '../config/constants.js';
+
+const videoSchema = new mongoose.Schema(
+    {
+        videoId: {
+            type: String,
+            required: true,
+            unique: true,
+            index: true,
+            trim: true
+        },
+        title: {
+            type: String,
+            required: true,
+            trim: true,
+            maxlength: 120
+        },
+        description: {
+            type: String,
+            trim: true,
+            maxlength: 1000,
+            default: ''
+        },
+        originalFileName: {
+            type: String,
+            required: true,
+            trim: true,
+            maxlength: 255
+        },
+        mimeType: {
+            type: String,
+            required: true,
+            enum: Object.keys(CONSTANTS.VIDEO.ALLOWED_FORMATS)
+        },
+        fileSize: {
+            type: Number,
+            required: true,
+            min: CONSTANTS.VIDEO.MIN_SIZE_BYTES,
+            max: CONSTANTS.VIDEO.MAX_SIZE_BYTES
+        },
+        checksumSha256: {
+            type: String,
+            required: true
+        },
+        s3Key: {
+            type: String,
+            required: true,
+            unique: true
+        },
+        status: {
+            type: String,
+            enum: Object.values(CONSTANTS.VIDEO.STATUS),
+            default: CONSTANTS.VIDEO.STATUS.UPLOADING,
+            index: true
+        },
+        failureReason: {
+            type: String,
+            default: null
+        },
+        uploadedAt: {
+            type: Date,
+            default: null
+        }
+    },
+    {
+        timestamps: true
+    }
+);
+
+const VideoModel = mongoose.models.Video || mongoose.model('Video', videoSchema);
+
+export default VideoModel;

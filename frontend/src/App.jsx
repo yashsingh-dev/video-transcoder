@@ -10,7 +10,7 @@ import { INITIAL_MOCK_VIDEOS } from './data/mockVideos';
 export default function App() {
   const [activeTab, setActiveTab] = useState('upload');
   const [engineMode, setEngineMode] = useState('custom');
-  const [videos, setVideos] = useState(INITIAL_MOCK_VIDEOS);
+  const [videos] = useState(INITIAL_MOCK_VIDEOS);
   const [selectedVideo, setSelectedVideo] = useState(null);
 
   // Shared upload & pipeline simulation state (syncs UploadStudio <-> ArchitectureExplainer)
@@ -20,10 +20,9 @@ export default function App() {
   const [completedResolutions, setCompletedResolutions] = useState([]);
   const [lastUploadedVideo, setLastUploadedVideo] = useState(null);
 
-  // Placeholder handler for real backend upload completion
+  // Record uploaded video metadata in UI state
   const handleUploadComplete = (newVideo) => {
     setLastUploadedVideo(newVideo);
-    setVideos((prev) => [newVideo, ...prev]);
   };
 
   // Placeholder handler for real HLS/ABR quality switching

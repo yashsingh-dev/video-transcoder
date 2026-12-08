@@ -20,9 +20,9 @@ export default function ArchitectureExplainer({
   const isCustom = engineMode === 'custom';
 
   const getStageStatus = (index) => {
-    if (uploadPhase === 'idle') return 'idle';
-    if (activeStageIndex > index || uploadPhase === 'done') return 'completed';
-    if (activeStageIndex === index) return 'active';
+    if (uploadPhase === 'idle' || uploadPhase === 'failed') return 'idle';
+    if (activeStageIndex > index) return 'completed';
+    if (activeStageIndex === index && uploadPhase !== 'done') return 'active';
     return 'pending';
   };
 
@@ -149,9 +149,11 @@ export default function ArchitectureExplainer({
                 {/* Contextual live telemetry when active */}
                 {status === 'active' && stage.id === 'ingestion' && chunkInfo && (
                   <div className="mt-2.5 flex items-center justify-between rounded-lg bg-[#0A0B0E]/80 px-2.5 py-1.5 font-mono text-[11px] text-sky-300 tabular-nums">
-                    <span>Streaming binary chunks</span>
+                    <span>{chunkInfo.label || 'Direct S3 upload'}</span>
                     <span>
-                      {chunkInfo.current}/{chunkInfo.total}
+                      {typeof chunkInfo.percent === 'number'
+                        ? `${chunkInfo.percent}%`
+                        : `${chunkInfo.current}/${chunkInfo.total}`}
                     </span>
                   </div>
                 )}
