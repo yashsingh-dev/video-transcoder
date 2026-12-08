@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import { generateVideoId } from '../../src/utils/videoId.utils.js';
@@ -7,7 +6,6 @@ import { CONSTANTS } from '../../src/config/constants.js';
 vi.mock('../../src/services/v1/video.service.js', () => ({
     default: {
         createPresignedUpload: vi.fn(),
-        completeUpload: vi.fn(),
         failUpload: vi.fn(),
         listVideos: vi.fn(),
         getVideoById: vi.fn()
@@ -16,8 +14,6 @@ vi.mock('../../src/services/v1/video.service.js', () => ({
 
 import videoService from '../../src/services/v1/video.service.js';
 import app from '../../src/app.js';
-
-const validSha = crypto.createHash('sha256').update('video-data').digest('base64');
 
 describe('Video API integration', () => {
     beforeEach(() => {
@@ -30,16 +26,15 @@ describe('Video API integration', () => {
         expect(res.body).toEqual({ status: 'OK' });
     });
 
-    it('POST /api/v1/videos/presigned-url rejects tampered videoId with 400', async () => {
+    it('POST /api/v1/videos/presigned-url rejects unsafe videoId with 400', async () => {
         const res = await request(app)
             .post('/api/v1/videos/presigned-url')
             .send({
-                videoId: 'hacker-custom-id',
+                videoId: '../../etc/passwd',
                 title: 'My Video',
                 originalFileName: 'clip.mp4',
                 mimeType: 'video/mp4',
-                fileSize: 2048,
-                checksumSha256: validSha
+                fileSize: 2048
             });
 
         expect(res.status).toBe(400);
@@ -55,15 +50,14 @@ describe('Video API integration', () => {
                 title: 'XSS Attempt',
                 originalFileName: 'exploit.mp4',
                 mimeType: 'text/html',
-                fileSize: 2048,
-                checksumSha256: validSha
+                fileSize: 2048
             });
 
         expect(res.status).toBe(400);
         expect(res.body.success).toBe(false);
     });
 
-    it('POST /api/v1/videos/presigned-url returns 201 for valid request', async () => {
+    it('POST /api/v1/videos/presigned-url returns 201 when videoId is valid or omitted', async () => {
         const videoId = generateVideoId();
         videoService.createPresignedUpload.mockResolvedValue({
             video: {
@@ -75,20 +69,17 @@ describe('Video API integration', () => {
             uploadUrl: 'https://s3.example.com/signed',
             expiresIn: 300,
             requiredHeaders: {
-                'Content-Type': 'video/mp4',
-                'x-amz-checksum-sha256': validSha
+                'Content-Type': 'video/mp4'
             }
         });
 
         const res = await request(app)
             .post('/api/v1/videos/presigned-url')
             .send({
-                videoId,
                 title: 'Demo',
                 originalFileName: 'demo.mp4',
                 mimeType: 'video/mp4',
-                fileSize: 2048,
-                checksumSha256: validSha
+                fileSize: 2048
             });
 
         expect(res.status).toBe(201);
@@ -97,21 +88,23 @@ describe('Video API integration', () => {
         expect(res.body.payload.uploadUrl).toBe('https://s3.example.com/signed');
     });
 
-    it('POST /api/v1/videos/:videoId/complete rejects invalid videoId param with 400', async () => {
-        const res = await request(app).post('/api/v1/videos/invalid-id/complete');
+    it('POST /api/v1/videos/:videoId/fail rejects unsafe videoId param with 400', async () => {
+        const res = await request(app).post('/api/v1/videos/bad!id/fail').send({});
         expect(res.status).toBe(400);
-        expect(videoService.completeUpload).not.toHaveBeenCalled();
+        expect(videoService.failUpload).not.toHaveBeenCalled();
     });
 
-    it('POST /api/v1/videos/:videoId/complete returns 200 when valid', async () => {
+    it('POST /api/v1/videos/:videoId/fail returns 200 when valid', async () => {
         const videoId = generateVideoId();
-        videoService.completeUpload.mockResolvedValue({
+        videoService.failUpload.mockResolvedValue({
             videoId,
-            status: CONSTANTS.VIDEO.STATUS.UPLOADED
+            status: CONSTANTS.VIDEO.STATUS.FAILED
         });
 
-        const res = await request(app).post(`/api/v1/videos/${videoId}/complete`);
+        const res = await request(app)
+            .post(`/api/v1/videos/${videoId}/fail`)
+            .send({ reason: 'Network error' });
         expect(res.status).toBe(200);
-        expect(res.body.payload.video.status).toBe(CONSTANTS.VIDEO.STATUS.UPLOADED);
+        expect(res.body.payload.video.status).toBe(CONSTANTS.VIDEO.STATUS.FAILED);
     });
 });

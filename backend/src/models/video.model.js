@@ -39,10 +39,6 @@ const videoSchema = new mongoose.Schema(
             min: CONSTANTS.VIDEO.MIN_SIZE_BYTES,
             max: CONSTANTS.VIDEO.MAX_SIZE_BYTES
         },
-        checksumSha256: {
-            type: String,
-            required: true
-        },
         s3Key: {
             type: String,
             required: true,

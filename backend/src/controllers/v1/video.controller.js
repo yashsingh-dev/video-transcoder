@@ -9,12 +9,6 @@ const requestPresignedUrl = asyncHandler(async (req, res) => {
     return response(res, 201, 'Pre-signed upload URL generated successfully.', result);
 });
 
-const completeUpload = asyncHandler(async (req, res) => {
-    const video = await videoService.completeUpload(req.params.videoId);
-    logger.info({ videoId: video.videoId, status: video.status }, 'Video upload verified and marked uploaded');
-    return response(res, 200, 'Video upload verified and recorded.', { video });
-});
-
 const failUpload = asyncHandler(async (req, res) => {
     const video = await videoService.failUpload(req.params.videoId, req.body.reason);
     logger.warn({ videoId: video.videoId, reason: video.failureReason }, 'Video marked as failed');
@@ -33,7 +27,6 @@ const getVideoById = asyncHandler(async (req, res) => {
 
 export default {
     requestPresignedUrl,
-    completeUpload,
     failUpload,
     listVideos,
     getVideoById

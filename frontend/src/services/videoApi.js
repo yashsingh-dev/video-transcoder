@@ -23,19 +23,17 @@ export async function requestPresignedUpload({
   originalFileName,
   mimeType,
   fileSize,
-  checksumSha256,
 }) {
   const res = await fetch(`${API_BASE_URL}/videos/presigned-url`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      videoId,
+      ...(videoId ? { videoId } : {}),
       title,
       description,
       originalFileName,
       mimeType,
       fileSize,
-      checksumSha256,
     }),
   });
 
@@ -102,15 +100,6 @@ export function uploadFileToS3({
 
     xhr.send(file);
   });
-}
-
-export async function completeVideoUpload(videoId) {
-  const res = await fetch(`${API_BASE_URL}/videos/${encodeURIComponent(videoId)}/complete`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  });
-
-  return parseJsonResponse(res);
 }
 
 export async function failVideoUpload(videoId, reason) {

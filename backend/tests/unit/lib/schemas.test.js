@@ -1,10 +1,7 @@
-import crypto from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import { requestPresignedUrlSchema } from '../../../src/lib/schemas.js';
 import { generateVideoId } from '../../../src/utils/videoId.utils.js';
 import { CONSTANTS } from '../../../src/config/constants.js';
-
-const validChecksum = crypto.createHash('sha256').update('sample-video-bytes').digest('base64');
 
 function buildPayload(overrides = {}) {
     return {
@@ -14,15 +11,22 @@ function buildPayload(overrides = {}) {
         originalFileName: 'sample.mp4',
         mimeType: 'video/mp4',
         fileSize: 1024 * 1024,
-        checksumSha256: validChecksum,
         ...overrides
     };
 }
 
 describe('requestPresignedUrlSchema', () => {
-    it('accepts a valid video metadata payload', () => {
+    it('accepts a valid video metadata payload with client videoId', () => {
         const result = requestPresignedUrlSchema.safeParse(buildPayload());
         expect(result.success).toBe(true);
+    });
+
+    it('accepts payload when videoId is omitted so backend can auto-generate it', () => {
+        const payload = buildPayload();
+        delete payload.videoId;
+        const result = requestPresignedUrlSchema.safeParse(payload);
+        expect(result.success).toBe(true);
+        expect(result.data.videoId).toBeUndefined();
     });
 
     it('rejects non-video / XSS MIME types', () => {
@@ -44,12 +48,12 @@ describe('requestPresignedUrlSchema', () => {
         expect(tooBig.success).toBe(false);
     });
 
-    it('rejects invalid Base64 SHA-256 digests and tampered video IDs', () => {
+    it('rejects unsafe videoId values', () => {
         expect(
-            requestPresignedUrlSchema.safeParse(buildPayload({ checksumSha256: 'not-a-sha256' })).success
+            requestPresignedUrlSchema.safeParse(buildPayload({ videoId: '../etc/passwd' })).success
         ).toBe(false);
         expect(
-            requestPresignedUrlSchema.safeParse(buildPayload({ videoId: 'forged-id' })).success
+            requestPresignedUrlSchema.safeParse(buildPayload({ videoId: 'tiny' })).success
         ).toBe(false);
     });
 });

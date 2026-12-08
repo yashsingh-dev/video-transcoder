@@ -20,9 +20,8 @@ import {
   SUPPORTED_FORMAT_LABELS,
   resolveAllowedMimeType,
 } from '../config/constants';
-import { computeFileSha256Base64, generateVideoId } from '../utils/videoId';
+import { generateVideoId } from '../utils/videoId';
 import {
-  completeVideoUpload,
   failVideoUpload,
   requestPresignedUpload,
   uploadFileToS3,
@@ -66,9 +65,7 @@ export default function UploadStudio({
   const [activeVideoId, setActiveVideoId] = useState('');
 
   const isUploadActive =
-    uploadPhase === 'preparing' ||
-    uploadPhase === 'uploading' ||
-    uploadPhase === 'verifying';
+    uploadPhase === 'preparing' || uploadPhase === 'uploading';
 
   // Trigger Chrome / browser native confirmation dialog if user tries to close or reload mid-upload
   useEffect(() => {
@@ -199,12 +196,10 @@ export default function UploadStudio({
     try {
       onPhaseChange('preparing');
       onStageIndexChange(0);
-      onChunkProgress({ label: 'Hashing & signing URL', percent: 0 });
+      onChunkProgress({ label: 'Signing S3 URL', percent: 0 });
 
-      generatedVideoId = await generateVideoId();
+      generatedVideoId = generateVideoId();
       setActiveVideoId(generatedVideoId);
-
-      const checksumSha256 = await computeFileSha256Base64(selectedFile);
 
       const presignPayload = await requestPresignedUpload({
         videoId: generatedVideoId,
@@ -213,7 +208,6 @@ export default function UploadStudio({
         originalFileName: selectedFile.name,
         mimeType: resolvedMimeType,
         fileSize: selectedFile.size,
-        checksumSha256,
       });
 
       sessionCreatedOnBackend = true;
@@ -236,23 +230,17 @@ export default function UploadStudio({
       });
 
       abortControllerRef.current = null;
-      onPhaseChange('verifying');
-      onChunkProgress({ label: 'Verifying S3 object', percent: 100 });
-
-      const completedPayload = await completeVideoUpload(generatedVideoId);
-      const savedVideo = completedPayload?.video;
-
       onPhaseChange('done');
       onStageIndexChange(1);
       onChunkProgress(null);
 
       onUploadComplete({
-        id: savedVideo?.videoId || generatedVideoId,
-        videoId: savedVideo?.videoId || generatedVideoId,
-        title: savedVideo?.title || title.trim(),
-        description: savedVideo?.description || description.trim(),
-        s3Key: savedVideo?.s3Key || presignPayload?.video?.s3Key,
-        status: savedVideo?.status || 'uploaded',
+        id: presignPayload?.video?.videoId || generatedVideoId,
+        videoId: presignPayload?.video?.videoId || generatedVideoId,
+        title: presignPayload?.video?.title || title.trim(),
+        description: presignPayload?.video?.description || description.trim(),
+        s3Key: presignPayload?.video?.s3Key,
+        status: 'uploaded',
         fileSize: formatFileSize(selectedFile.size),
         mimeType: resolvedMimeType,
         uploadedAt: 'Just now',
@@ -514,10 +502,8 @@ export default function UploadStudio({
 
               <h3 className="mt-5 text-base font-semibold text-zinc-100">
                 {uploadPhase === 'preparing'
-                  ? 'Computing SHA-256 Checksum & Signing URL...'
-                  : uploadPhase === 'verifying'
-                    ? 'Verifying S3 Upload Integrity...'
-                    : title || selectedFile?.name}
+                  ? 'Requesting Signed Upload URL...'
+                  : title || selectedFile?.name}
               </h3>
 
               {activeVideoId && (
@@ -583,11 +569,7 @@ export default function UploadStudio({
                 <span className="font-medium text-zinc-200">
                   {lastUploadedVideo?.title || title}
                 </span>{' '}
-                passed SHA-256 &amp; metadata verification and is saved in MongoDB with status{' '}
-                <span className="font-mono text-emerald-300">
-                  {lastUploadedVideo?.status || 'uploaded'}
-                </span>
-                .
+                was uploaded directly to AWS S3 via the signed URL.
               </p>
 
               <div className="mt-5 w-full max-w-md space-y-2 rounded-xl border border-white/[0.08] bg-[#0A0E0C] p-3.5 text-left font-mono text-[11px]">
@@ -607,7 +589,7 @@ export default function UploadStudio({
                   <span className="text-zinc-500">Integrity</span>
                   <span className="inline-flex items-center gap-1 text-emerald-300">
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    SHA-256 + Size + MIME Verified
+                    Size + MIME Verified
                   </span>
                 </div>
               </div>

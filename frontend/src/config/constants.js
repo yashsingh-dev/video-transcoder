@@ -30,9 +30,7 @@ export const VIDEO_STATUS = {
 };
 
 export const VIDEO_ID_CONFIG = {
-  PREFIX: 'vid',
-  RANDOM_BYTES: 12, // 24 hex chars
-  CHECKSUM_LENGTH: 8,
+  RANDOM_BYTES: 24, // 48-char random hex string
 };
 
 export const API_BASE_URL =

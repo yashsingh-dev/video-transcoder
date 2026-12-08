@@ -22,12 +22,6 @@ router.post(
 );
 
 router.post(
-    '/:videoId/complete',
-    validate(existingVideoIdParamSchema, 'params'),
-    videoController.completeUpload
-);
-
-router.post(
     '/:videoId/fail',
     validate(existingVideoIdParamSchema, 'params'),
     validate(failUploadSchema, 'body'),

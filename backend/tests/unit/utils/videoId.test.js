@@ -1,52 +1,33 @@
 import { describe, it, expect } from 'vitest';
-import {
-    generateVideoId,
-    verifyVideoIdFormat,
-    verifyFreshVideoId
-} from '../../../src/utils/videoId.utils.js';
-import { CONSTANTS } from '../../../src/config/constants.js';
+import { generateVideoId, isSafeVideoId } from '../../../src/utils/videoId.utils.js';
 
 describe('videoId.utils', () => {
-    it('generates and verifies a valid video ID', () => {
+    it('generates a long safe video ID', () => {
         const id = generateVideoId();
-        expect(id).toMatch(/^vid_[0-9a-f]{8,14}_[0-9a-f]{24}_[0-9a-f]{8}$/);
-        expect(verifyVideoIdFormat(id).valid).toBe(true);
-        expect(verifyFreshVideoId(id).valid).toBe(true);
+        expect(id).toMatch(/^[0-9a-f]{48}$/);
+        expect(isSafeVideoId(id)).toBe(true);
     });
 
-    it('rejects arbitrary, path-traversal, or malformed IDs', () => {
-        const invalidIds = [
+    it('accepts safe client-generated alphanumeric/underscore/hyphen IDs of length 16..128', () => {
+        expect(isSafeVideoId('vid_9f8a7b6c5d4e3f2a1b0c9d8e')).toBe(true);
+        expect(isSafeVideoId('550e8400-e29b-41d4-a716-446655440000')).toBe(true);
+    });
+
+    it('rejects unsafe, short, or path-traversal IDs', () => {
+        const unsafe = [
             '',
             null,
             12345,
-            '123',
+            'short-id',
             '../../etc/passwd',
-            'vid_12345678_000000000000000000000000_abcdef12', // degenerate random
-            'vid_ABCDEF12_1234567890abcdef12345678_12345678' // uppercase hex
+            'video/with/slashes',
+            'video with spaces',
+            'vid$injection',
+            'a'.repeat(129)
         ];
 
-        for (const badId of invalidIds) {
-            expect(verifyVideoIdFormat(badId).valid).toBe(false);
+        for (const badId of unsafe) {
+            expect(isSafeVideoId(badId)).toBe(false);
         }
-    });
-
-    it('rejects an ID whose checksum was tampered with', () => {
-        const id = generateVideoId();
-        const lastChar = id.slice(-1) === 'a' ? 'b' : 'a';
-        const tampered = id.slice(0, -1) + lastChar;
-        expect(verifyVideoIdFormat(tampered)).toEqual({
-            valid: false,
-            reason: 'Video ID checksum verification failed.'
-        });
-    });
-
-    it('rejects expired and far-future video IDs in verifyFreshVideoId', () => {
-        const now = Date.now();
-        const staleId = generateVideoId(now - CONSTANTS.VIDEO.ID.MAX_AGE_MS - 10_000);
-        const futureId = generateVideoId(now + CONSTANTS.VIDEO.ID.MAX_FUTURE_SKEW_MS + 10_000);
-
-        expect(verifyVideoIdFormat(staleId).valid).toBe(true);
-        expect(verifyFreshVideoId(staleId, now).valid).toBe(false);
-        expect(verifyFreshVideoId(futureId, now).valid).toBe(false);
     });
 });

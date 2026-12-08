@@ -1,5 +1,5 @@
-// Keep MAX_VIDEO_SIZE_BYTES, MIN_VIDEO_SIZE_BYTES, ALLOWED_VIDEO_FORMATS,
-// VIDEO_STATUS, and VIDEO_ID synced with frontend/src/config/constants.js.
+// Keep MIN_SIZE_BYTES, MAX_SIZE_BYTES, ALLOWED_FORMATS,
+// STATUS, and ID synced with frontend/src/config/constants.js.
 
 export const CONSTANTS = {
     VIDEO: {
@@ -19,11 +19,9 @@ export const CONSTANTS = {
             FAILED: 'failed'
         },
         ID: {
-            PREFIX: 'vid',
-            RANDOM_HEX_LENGTH: 24, // 12 random bytes encoded as hex
-            CHECKSUM_LENGTH: 8,    // 8 hex chars from SHA-256 integrity tag
-            MAX_AGE_MS: 24 * 60 * 60 * 1000, // Reject IDs older than 24 hours
-            MAX_FUTURE_SKEW_MS: 5 * 60 * 1000 // Allow up to 5 minutes client clock skew
+            MIN_LENGTH: 16,
+            MAX_LENGTH: 128,
+            DEFAULT_BYTES: 24 // 48-char hex string when backend generates an ID
         }
     },
     S3: {

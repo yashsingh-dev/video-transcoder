@@ -1,8 +1,9 @@
 import path from 'node:path';
-import { PutObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import VideoModel from '../../models/video.model.js';
 import ApiError from '../../utils/ApiError.js';
+import { generateVideoId } from '../../utils/videoId.utils.js';
 import { CONSTANTS } from '../../config/constants.js';
 import { getS3Client } from '../../lib/s3Client.js';
 
@@ -36,21 +37,22 @@ export async function createPresignedUpload({
     description,
     originalFileName,
     mimeType,
-    fileSize,
-    checksumSha256
+    fileSize
 }) {
     const formatConfig = ALLOWED_FORMATS[mimeType];
     if (!formatConfig) {
         throw new ApiError(400, 'Unsupported video format.');
     }
 
-    const existing = await VideoModel.exists({ videoId });
+    const resolvedVideoId = videoId || generateVideoId();
+
+    const existing = await VideoModel.exists({ videoId: resolvedVideoId });
     if (existing) {
         throw new ApiError(409, 'Video ID already exists. Please generate a new upload session.');
     }
 
     const sanitizedFileName = sanitizeOriginalFileName(originalFileName);
-    const s3Key = `${CONSTANTS.S3.RAW_PREFIX}/${videoId}.${formatConfig.extension}`;
+    const s3Key = `${CONSTANTS.S3.RAW_PREFIX}/${resolvedVideoId}.${formatConfig.extension}`;
     const bucket = process.env.AWS_S3_BUCKET_NAME;
 
     const putCommand = new PutObjectCommand({
@@ -58,26 +60,24 @@ export async function createPresignedUpload({
         Key: s3Key,
         ContentType: mimeType,
         ContentLength: fileSize,
-        ChecksumSHA256: checksumSha256,
         Metadata: {
-            videoid: videoId
+            videoid: resolvedVideoId
         }
     });
 
     const uploadUrl = await getSignedUrl(getS3Client(), putCommand, {
         expiresIn: CONSTANTS.S3.PRESIGNED_EXPIRES_IN,
-        unhoistableHeaders: new Set(['content-type', 'x-amz-checksum-sha256']),
-        signableHeaders: new Set(['content-type', 'content-length', 'x-amz-checksum-sha256'])
+        unhoistableHeaders: new Set(['content-type']),
+        signableHeaders: new Set(['content-type', 'content-length'])
     });
 
     const videoDoc = await VideoModel.create({
-        videoId,
+        videoId: resolvedVideoId,
         title,
         description,
         originalFileName: sanitizedFileName,
         mimeType,
         fileSize,
-        checksumSha256,
         s3Key,
         status: STATUS.UPLOADING
     });
@@ -87,72 +87,9 @@ export async function createPresignedUpload({
         uploadUrl,
         expiresIn: CONSTANTS.S3.PRESIGNED_EXPIRES_IN,
         requiredHeaders: {
-            'Content-Type': mimeType,
-            'x-amz-checksum-sha256': checksumSha256
+            'Content-Type': mimeType
         }
     };
-}
-
-export async function completeUpload(videoId) {
-    const video = await VideoModel.findOne({ videoId });
-    if (!video) {
-        throw new ApiError(404, 'Video upload session not found.');
-    }
-
-    if (video.status !== STATUS.UPLOADING) {
-        throw new ApiError(409, `Cannot complete upload when video status is '${video.status}'.`);
-    }
-
-    const bucket = process.env.AWS_S3_BUCKET_NAME;
-    let headResult;
-    try {
-        headResult = await getS3Client().send(
-            new HeadObjectCommand({
-                Bucket: bucket,
-                Key: video.s3Key
-            })
-        );
-    } catch (err) {
-        if (err?.name === 'NotFound' || err?.$metadata?.httpStatusCode === 404) {
-            throw new ApiError(400, 'Video file has not been uploaded to S3 yet.');
-        }
-        throw err;
-    }
-
-    const sizeMatches = headResult.ContentLength === video.fileSize;
-    const typeMatches = headResult.ContentType === video.mimeType;
-    const metadataMatches = headResult.Metadata?.videoid === video.videoId;
-
-    if (!sizeMatches || !typeMatches || !metadataMatches) {
-        await VideoModel.findOneAndUpdate(
-            { videoId, status: STATUS.UPLOADING },
-            {
-                $set: {
-                    status: STATUS.FAILED,
-                    failureReason: 'S3 object verification failed (size, type, or metadata mismatch).'
-                }
-            }
-        );
-        throw new ApiError(400, 'Uploaded S3 object failed integrity verification.');
-    }
-
-    const updated = await VideoModel.findOneAndUpdate(
-        { videoId, status: STATUS.UPLOADING },
-        {
-            $set: {
-                status: STATUS.UPLOADED,
-                uploadedAt: new Date(),
-                failureReason: null
-            }
-        },
-        { returnDocument: 'after' }
-    );
-
-    if (!updated) {
-        throw new ApiError(409, 'Video status changed concurrently while completing upload.');
-    }
-
-    return serializeVideo(updated);
 }
 
 export async function failUpload(videoId, reason) {
@@ -199,7 +136,6 @@ export async function getVideoById(videoId) {
 
 export default {
     createPresignedUpload,
-    completeUpload,
     failUpload,
     listVideos,
     getVideoById

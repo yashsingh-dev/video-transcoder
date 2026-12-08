@@ -1,34 +1,25 @@
 import { z } from 'zod';
 import { CONSTANTS } from '../config/constants.js';
-import { verifyFreshVideoId, verifyVideoIdFormat } from '../utils/videoId.utils.js';
+import { isSafeVideoId } from '../utils/videoId.utils.js';
 
 const allowedMimeTypes = Object.keys(CONSTANTS.VIDEO.ALLOWED_FORMATS);
-const sha256Base64Regex = /^[A-Za-z0-9+/]{43}=$/;
 
-export const freshVideoIdSchema = z.string().superRefine((val, ctx) => {
-    const check = verifyFreshVideoId(val);
-    if (!check.valid) {
-        ctx.addIssue({
-            code: 'custom',
-            message: check.reason
-        });
-    }
-});
+const safeVideoIdSchema = z
+    .string()
+    .trim()
+    .refine(isSafeVideoId, {
+        message: `Video ID must be ${CONSTANTS.VIDEO.ID.MIN_LENGTH}-${CONSTANTS.VIDEO.ID.MAX_LENGTH} safe characters (letters, numbers, '-' or '_').`
+    });
 
 export const existingVideoIdParamSchema = z.object({
-    videoId: z.string().superRefine((val, ctx) => {
-        const check = verifyVideoIdFormat(val);
-        if (!check.valid) {
-            ctx.addIssue({
-                code: 'custom',
-                message: check.reason
-            });
-        }
-    })
+    videoId: safeVideoIdSchema
 });
 
 export const requestPresignedUrlSchema = z.object({
-    videoId: freshVideoIdSchema,
+    videoId: z.preprocess(
+        (val) => (typeof val === 'string' && val.trim() === '' ? undefined : val),
+        safeVideoIdSchema.optional()
+    ),
     title: z
         .string()
         .trim()
@@ -62,11 +53,7 @@ export const requestPresignedUrlSchema = z.object({
         .max(
             CONSTANTS.VIDEO.MAX_SIZE_BYTES,
             `Video file exceeds the maximum allowed size of ${Math.round(CONSTANTS.VIDEO.MAX_SIZE_BYTES / (1024 * 1024))} MB.`
-        ),
-    checksumSha256: z
-        .string()
-        .trim()
-        .regex(sha256Base64Regex, 'checksumSha256 must be a valid Base64-encoded SHA-256 digest.')
+        )
 });
 
 export const failUploadSchema = z.object({
