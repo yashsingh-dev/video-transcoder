@@ -86,4 +86,12 @@ const videoSchema = new mongoose.Schema(
 
 const VideoModel = mongoose.models.Video || mongoose.model('Video', videoSchema);
 
+videoSchema.index(
+    { createdAt: 1 },
+    {
+        expireAfterSeconds: 7 * 24 * 60 * 60, // 7 days
+        partialFilterExpression: { status: CONSTANTS.VIDEO.STATUS.UPLOADING }
+    }
+);
+
 export default VideoModel;
