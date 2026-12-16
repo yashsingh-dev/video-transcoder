@@ -54,7 +54,27 @@ const videoSchema = new mongoose.Schema(
             type: String,
             default: null
         },
+        masterPlaylistKey: {
+            type: String,
+            default: null
+        },
+        resolutions: {
+            type: [String],
+            default: []
+        },
+        durationSeconds: {
+            type: Number,
+            default: null
+        },
         uploadedAt: {
+            type: Date,
+            default: null
+        },
+        processingStartedAt: {
+            type: Date,
+            default: null
+        },
+        processedAt: {
             type: Date,
             default: null
         }

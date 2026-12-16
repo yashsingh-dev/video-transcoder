@@ -25,7 +25,12 @@ function serializeVideo(doc) {
         s3Key: doc.s3Key,
         status: doc.status,
         failureReason: doc.failureReason,
+        masterPlaylistKey: doc.masterPlaylistKey ?? null,
+        resolutions: doc.resolutions ?? [],
+        durationSeconds: doc.durationSeconds ?? null,
         uploadedAt: doc.uploadedAt,
+        processingStartedAt: doc.processingStartedAt ?? null,
+        processedAt: doc.processedAt ?? null,
         createdAt: doc.createdAt,
         updatedAt: doc.updatedAt
     };
