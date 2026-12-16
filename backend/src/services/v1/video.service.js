@@ -6,6 +6,7 @@ import ApiError from '../../utils/ApiError.js';
 import { generateVideoId } from '../../utils/videoId.utils.js';
 import { CONSTANTS } from '../../config/constants.js';
 import { getS3Client } from '../../lib/s3Client.js';
+import { getRedisClient } from '../../db/redis.js';
 
 const { STATUS, ALLOWED_FORMATS, MIN_SIZE_BYTES, MAX_SIZE_BYTES, MAX_BATCH_FILES } = CONSTANTS.VIDEO;
 
@@ -181,9 +182,49 @@ export async function getVideoById(videoId) {
     return serializeVideo(video);
 }
 
+export async function getVideoStatus(videoId) {
+    const redis = getRedisClient();
+    if (redis) {
+        try {
+            const rawProgress = await redis.get(`video:progress:${videoId}`);
+            if (rawProgress) {
+                const parsed = JSON.parse(rawProgress);
+                return {
+                    videoId,
+                    status: parsed.status,
+                    percent: parsed.percent ?? 0,
+                    updatedAt: parsed.updatedAt ?? null
+                };
+            }
+        } catch {
+            // Fall back to MongoDB if Redis is unavailable
+        }
+    }
+
+    const video = await VideoModel.findOne({ videoId })
+        .select('videoId status failureReason masterPlaylistKey resolutions durationSeconds updatedAt')
+        .lean();
+
+    if (!video) {
+        throw new ApiError(404, 'Video not found.');
+    }
+
+    return {
+        videoId: video.videoId,
+        status: video.status,
+        percent: video.status === STATUS.PROCESSED ? 100 : 0,
+        resolutions: video.resolutions ?? [],
+        masterPlaylistKey: video.masterPlaylistKey ?? null,
+        durationSeconds: video.durationSeconds ?? null,
+        failureReason: video.failureReason ?? null,
+        updatedAt: video.updatedAt
+    };
+}
+
 export default {
     createBatchPresignedUploads,
     failUpload,
     listVideos,
-    getVideoById
+    getVideoById,
+    getVideoStatus
 };

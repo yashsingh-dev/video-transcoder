@@ -10,6 +10,7 @@ import {
 const router = express.Router();
 
 router.get('/', videoController.listVideos);
+router.get('/:videoId/status', validate(existingVideoIdParamSchema, 'params'), videoController.getVideoStatus);
 router.get('/:videoId', validate(existingVideoIdParamSchema, 'params'), videoController.getVideoById);
 
 router.post(
