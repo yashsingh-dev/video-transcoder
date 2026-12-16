@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import ArchitectureExplainer from './components/ArchitectureExplainer';
 import Navbar from './components/Navbar';
 import StreamLibrary from './components/StreamLibrary';
 import UploadStudio from './components/UploadStudio';
@@ -9,30 +8,13 @@ import { INITIAL_MOCK_VIDEOS } from './data/mockVideos';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('upload');
-  const [engineMode, setEngineMode] = useState('custom');
   const [videos] = useState(INITIAL_MOCK_VIDEOS);
   const [selectedVideo, setSelectedVideo] = useState(null);
-
-  // Shared upload & pipeline simulation state (syncs UploadStudio <-> ArchitectureExplainer)
   const [uploadPhase, setUploadPhase] = useState('idle');
-  const [activeStageIndex, setActiveStageIndex] = useState(-1);
-  const [chunkInfo, setChunkInfo] = useState(null);
-  const [completedResolutions, setCompletedResolutions] = useState([]);
-  const [lastUploadedVideo, setLastUploadedVideo] = useState(null);
-
-  // Record uploaded video metadata in UI state
-  const handleUploadComplete = (newVideo) => {
-    setLastUploadedVideo(newVideo);
-  };
 
   // Placeholder handler for real HLS/ABR quality switching
   const handleQualityChange = () => {
     // Future hook: hlsInstance.currentLevel = levelIndex
-  };
-
-  const handleWatchUploadedVideo = (video) => {
-    setSelectedVideo(video);
-    setActiveTab('stream');
   };
 
   const handleTabChange = (tab) => {
@@ -47,8 +29,6 @@ export default function App() {
       <Navbar
         activeTab={activeTab}
         onTabChange={handleTabChange}
-        engineMode={engineMode}
-        onEngineModeChange={setEngineMode}
         videoCount={videos.length}
       />
 
@@ -61,33 +41,12 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.18 }}
-              className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8"
+              className="mx-auto max-w-4xl"
             >
-              {/* Left 60% (~7/12 cols): Upload Studio */}
-              <div className="lg:col-span-7">
-                <UploadStudio
-                  uploadPhase={uploadPhase}
-                  onPhaseChange={setUploadPhase}
-                  onStageIndexChange={setActiveStageIndex}
-                  onChunkProgress={setChunkInfo}
-                  onResolutionsChange={setCompletedResolutions}
-                  completedResolutions={completedResolutions}
-                  onUploadComplete={handleUploadComplete}
-                  onWatchVideo={handleWatchUploadedVideo}
-                  lastUploadedVideo={lastUploadedVideo}
-                />
-              </div>
-
-              {/* Right 40% (~5/12 cols): Under the Hood Live Explainer */}
-              <div className="lg:col-span-5">
-                <ArchitectureExplainer
-                  uploadPhase={uploadPhase}
-                  activeStageIndex={activeStageIndex}
-                  engineMode={engineMode}
-                  chunkInfo={chunkInfo}
-                  completedResolutions={completedResolutions}
-                />
-              </div>
+              <UploadStudio
+                uploadPhase={uploadPhase}
+                onPhaseChange={setUploadPhase}
+              />
             </motion.div>
           ) : (
             <motion.div

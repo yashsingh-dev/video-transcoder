@@ -1,14 +1,12 @@
 import { motion } from 'framer-motion';
-import { Clapperboard, Cpu, Layers, Play, UploadCloud } from 'lucide-react';
+import { Clapperboard, Play, UploadCloud } from 'lucide-react';
 
 const NAV_TABS = [
   { id: 'upload', label: 'Upload', icon: UploadCloud },
   { id: 'stream', label: 'Stream', icon: Play },
 ];
 
-export default function Navbar({ activeTab, onTabChange, engineMode, onEngineModeChange, videoCount }) {
-  const isCustomEngine = engineMode === 'custom';
-
+export default function Navbar({ activeTab, onTabChange, videoCount }) {
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#0A0B0E]/90 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -17,7 +15,7 @@ export default function Navbar({ activeTab, onTabChange, engineMode, onEngineMod
           <button
             type="button"
             onClick={() => onTabChange('upload')}
-            className="group flex items-center gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 rounded-lg"
+            className="group flex items-center gap-2.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
           >
             <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-sky-400/25 bg-sky-500/10 text-sky-400 transition-colors group-hover:bg-sky-500/20">
               <Clapperboard className="h-4.5 w-4.5" />
@@ -75,31 +73,6 @@ export default function Navbar({ activeTab, onTabChange, engineMode, onEngineMod
               );
             })}
           </nav>
-        </div>
-
-        {/* Top-Right: Engine Mode Toggle */}
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => onEngineModeChange(isCustomEngine ? 'third-party' : 'custom')}
-            title="Toggle simulated backend engine mode"
-            className="group flex items-center gap-2 rounded-full border border-white/[0.08] bg-[#12141A] px-3 py-1.5 text-xs font-medium text-zinc-300 transition-colors hover:border-white/[0.16] hover:bg-[#181B23] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
-          >
-            <span
-              className={`h-2 w-2 rounded-full transition-colors ${
-                isCustomEngine ? 'bg-sky-400' : 'bg-amber-400'
-              }`}
-            />
-            {isCustomEngine ? (
-              <Cpu className="h-3.5 w-3.5 text-sky-400" />
-            ) : (
-              <Layers className="h-3.5 w-3.5 text-amber-400" />
-            )}
-            <span className="hidden md:inline text-zinc-400">Engine:</span>
-            <span className="font-mono text-[11px] text-zinc-100">
-              {isCustomEngine ? 'Custom Scratch' : '3rd-Party'}
-            </span>
-          </button>
         </div>
       </div>
     </header>

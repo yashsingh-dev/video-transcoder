@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { requestPresignedUrlSchema } from '../../../src/lib/schemas.js';
+import { requestBatchPresignedUrlsSchema, requestPresignedUrlSchema } from '../../../src/lib/schemas.js';
 import { generateVideoId } from '../../../src/utils/videoId.utils.js';
 import { CONSTANTS } from '../../../src/config/constants.js';
 
@@ -55,5 +55,34 @@ describe('requestPresignedUrlSchema', () => {
         expect(
             requestPresignedUrlSchema.safeParse(buildPayload({ videoId: 'tiny' })).success
         ).toBe(false);
+    });
+});
+
+describe('requestBatchPresignedUrlsSchema', () => {
+    it('accepts a batch of 1 to MAX_BATCH_FILES (10) valid videos', () => {
+        const videos = Array.from({ length: CONSTANTS.VIDEO.MAX_BATCH_FILES }, (_, i) =>
+            buildPayload({ title: `Batch Video ${i + 1}`, originalFileName: `clip-${i + 1}.mp4` })
+        );
+        const result = requestBatchPresignedUrlsSchema.safeParse({ videos });
+        expect(result.success).toBe(true);
+    });
+
+    it('rejects an empty batch or more than MAX_BATCH_FILES (10) videos', () => {
+        expect(requestBatchPresignedUrlsSchema.safeParse({ videos: [] }).success).toBe(false);
+
+        const elevenVideos = Array.from({ length: CONSTANTS.VIDEO.MAX_BATCH_FILES + 1 }, (_, i) =>
+            buildPayload({ title: `Overflow ${i + 1}`, originalFileName: `clip-${i + 1}.mp4` })
+        );
+        const result = requestBatchPresignedUrlsSchema.safeParse({ videos: elevenVideos });
+        expect(result.success).toBe(false);
+    });
+
+    it('rejects batch if any single video exceeds 500 MB (MAX_SIZE_BYTES)', () => {
+        const videos = [
+            buildPayload({ title: 'Valid Video', fileSize: 1024 * 1024 }),
+            buildPayload({ title: 'Too Large Video', fileSize: CONSTANTS.VIDEO.MAX_SIZE_BYTES + 1 })
+        ];
+        const result = requestBatchPresignedUrlsSchema.safeParse({ videos });
+        expect(result.success).toBe(false);
     });
 });

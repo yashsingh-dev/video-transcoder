@@ -1,10 +1,11 @@
-// Keep MIN_SIZE_BYTES, MAX_SIZE_BYTES, ALLOWED_FORMATS,
+// Keep MIN_SIZE_BYTES, MAX_SIZE_BYTES, MAX_BATCH_FILES, ALLOWED_FORMATS,
 // STATUS, and ID synced with frontend/src/config/constants.js.
 
 export const CONSTANTS = {
     VIDEO: {
         MIN_SIZE_BYTES: 1024, // 1 KB minimum to reject empty/corrupt files
-        MAX_SIZE_BYTES: 500 * 1024 * 1024, // 500 MB max per single upload
+        MAX_SIZE_BYTES: 500 * 1024 * 1024, // 500 MB max per single video
+        MAX_BATCH_FILES: 10, // Maximum number of videos allowed in one batch upload
         ALLOWED_FORMATS: {
             'video/mp4': { extension: 'mp4', label: 'MP4' },
             'video/quicktime': { extension: 'mov', label: 'MOV' },

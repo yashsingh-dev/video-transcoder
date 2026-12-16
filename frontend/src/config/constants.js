@@ -1,9 +1,10 @@
-// Keep MIN_VIDEO_SIZE_BYTES, MAX_VIDEO_SIZE_BYTES, ALLOWED_VIDEO_FORMATS,
-// VIDEO_STATUS, and VIDEO_ID synced with backend/src/config/constants.js.
+// Keep MIN_VIDEO_SIZE_BYTES, MAX_VIDEO_SIZE_BYTES, MAX_BATCH_UPLOAD_FILES,
+// ALLOWED_VIDEO_FORMATS, VIDEO_STATUS, and VIDEO_ID synced with backend/src/config/constants.js.
 
 export const MIN_VIDEO_SIZE_BYTES = 1024; // 1 KB
 export const MAX_VIDEO_SIZE_BYTES = 500 * 1024 * 1024; // 500 MB
 export const MAX_VIDEO_SIZE_MB = Math.round(MAX_VIDEO_SIZE_BYTES / (1024 * 1024));
+export const MAX_BATCH_UPLOAD_FILES = 10;
 
 export const ALLOWED_VIDEO_FORMATS = {
   'video/mp4': { extension: 'mp4', label: 'MP4' },

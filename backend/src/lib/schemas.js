@@ -56,6 +56,16 @@ export const requestPresignedUrlSchema = z.object({
         )
 });
 
+export const requestBatchPresignedUrlsSchema = z.object({
+    videos: z
+        .array(requestPresignedUrlSchema)
+        .min(1, 'At least 1 video is required for batch upload.')
+        .max(
+            CONSTANTS.VIDEO.MAX_BATCH_FILES,
+            `You can upload up to ${CONSTANTS.VIDEO.MAX_BATCH_FILES} videos at one time.`
+        )
+});
+
 export const failUploadSchema = z.object({
     reason: z
         .string()

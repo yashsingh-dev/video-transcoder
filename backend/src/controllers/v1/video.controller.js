@@ -3,10 +3,13 @@ import asyncHandler from '../../utils/asyncHandler.utils.js';
 import response from '../../utils/response.utils.js';
 import { logger } from '../../lib/logger.js';
 
-const requestPresignedUrl = asyncHandler(async (req, res) => {
-    const result = await videoService.createPresignedUpload(req.body);
-    logger.info({ videoId: result.video.videoId, s3Key: result.video.s3Key }, 'Issued S3 pre-signed upload URL');
-    return response(res, 201, 'Pre-signed upload URL generated successfully.', result);
+const requestBatchPresignedUrls = asyncHandler(async (req, res) => {
+    const result = await videoService.createBatchPresignedUploads(req.body.videos);
+    logger.info(
+        { count: result.count, videoIds: result.uploads.map((u) => u.video.videoId) },
+        'Issued batch S3 pre-signed upload URLs'
+    );
+    return response(res, 201, 'Batch pre-signed upload URLs generated successfully.', result);
 });
 
 const failUpload = asyncHandler(async (req, res) => {
@@ -26,7 +29,7 @@ const getVideoById = asyncHandler(async (req, res) => {
 });
 
 export default {
-    requestPresignedUrl,
+    requestBatchPresignedUrls,
     failUpload,
     listVideos,
     getVideoById

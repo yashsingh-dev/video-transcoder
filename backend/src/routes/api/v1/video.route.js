@@ -4,7 +4,7 @@ import validate from '../../../middlewares/validate.middleware.js';
 import {
     existingVideoIdParamSchema,
     failUploadSchema,
-    requestPresignedUrlSchema
+    requestBatchPresignedUrlsSchema
 } from '../../../lib/schemas.js';
 
 const router = express.Router();
@@ -13,9 +13,9 @@ router.get('/', videoController.listVideos);
 router.get('/:videoId', validate(existingVideoIdParamSchema, 'params'), videoController.getVideoById);
 
 router.post(
-    '/presigned-url',
-    validate(requestPresignedUrlSchema, 'body'),
-    videoController.requestPresignedUrl
+    '/presigned-urls/batch',
+    validate(requestBatchPresignedUrlsSchema, 'body'),
+    videoController.requestBatchPresignedUrls
 );
 
 router.post(

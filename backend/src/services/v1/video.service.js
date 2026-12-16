@@ -7,7 +7,7 @@ import { generateVideoId } from '../../utils/videoId.utils.js';
 import { CONSTANTS } from '../../config/constants.js';
 import { getS3Client } from '../../lib/s3Client.js';
 
-const { STATUS, ALLOWED_FORMATS } = CONSTANTS.VIDEO;
+const { STATUS, ALLOWED_FORMATS, MIN_SIZE_BYTES, MAX_SIZE_BYTES, MAX_BATCH_FILES } = CONSTANTS.VIDEO;
 
 function sanitizeOriginalFileName(fileName) {
     const base = path.basename(fileName).replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_').trim();
@@ -31,64 +31,106 @@ function serializeVideo(doc) {
     };
 }
 
-export async function createPresignedUpload({
-    videoId,
-    title,
-    description,
-    originalFileName,
-    mimeType,
-    fileSize
-}) {
-    const formatConfig = ALLOWED_FORMATS[mimeType];
-    if (!formatConfig) {
-        throw new ApiError(400, 'Unsupported video format.');
+export async function createBatchPresignedUploads(videos) {
+    if (!Array.isArray(videos) || videos.length === 0) {
+        throw new ApiError(400, 'At least 1 video is required for batch upload.');
     }
 
-    const resolvedVideoId = videoId || generateVideoId();
-
-    const existing = await VideoModel.exists({ videoId: resolvedVideoId });
-    if (existing) {
-        throw new ApiError(409, 'Video ID already exists. Please generate a new upload session.');
+    if (videos.length > MAX_BATCH_FILES) {
+        throw new ApiError(400, `You can upload up to ${MAX_BATCH_FILES} videos at one time.`);
     }
 
-    const sanitizedFileName = sanitizeOriginalFileName(originalFileName);
-    const s3Key = `${CONSTANTS.S3.RAW_PREFIX}/${resolvedVideoId}.${formatConfig.extension}`;
+    const maxMb = Math.round(MAX_SIZE_BYTES / (1024 * 1024));
     const bucket = process.env.AWS_S3_BUCKET_NAME;
+    const seenIds = new Set();
 
-    const putCommand = new PutObjectCommand({
-        Bucket: bucket,
-        Key: s3Key,
-        ContentType: mimeType,
-        ContentLength: fileSize,
-        Metadata: {
-            videoid: resolvedVideoId
+    const prepared = videos.map((item) => {
+        const formatConfig = ALLOWED_FORMATS[item.mimeType];
+        if (!formatConfig) {
+            throw new ApiError(400, `Unsupported video format for '${item.originalFileName}'.`);
         }
+
+        if (typeof item.fileSize !== 'number' || item.fileSize < MIN_SIZE_BYTES) {
+            throw new ApiError(
+                400,
+                `Video '${item.originalFileName}' is too small (minimum ${MIN_SIZE_BYTES} bytes).`
+            );
+        }
+
+        if (item.fileSize > MAX_SIZE_BYTES) {
+            throw new ApiError(
+                400,
+                `Video '${item.originalFileName}' exceeds the maximum allowed size of ${maxMb} MB.`
+            );
+        }
+
+        const resolvedVideoId = item.videoId || generateVideoId();
+        if (seenIds.has(resolvedVideoId)) {
+            throw new ApiError(409, 'Duplicate videoId detected in batch upload request.');
+        }
+        seenIds.add(resolvedVideoId);
+
+        const sanitizedFileName = sanitizeOriginalFileName(item.originalFileName);
+        const s3Key = `${CONSTANTS.S3.RAW_PREFIX}/${resolvedVideoId}.${formatConfig.extension}`;
+
+        return {
+            ...item,
+            resolvedVideoId,
+            sanitizedFileName,
+            s3Key
+        };
     });
 
-    const uploadUrl = await getSignedUrl(getS3Client(), putCommand, {
-        expiresIn: CONSTANTS.S3.PRESIGNED_EXPIRES_IN,
-        unhoistableHeaders: new Set(['content-type']),
-        signableHeaders: new Set(['content-type', 'content-length'])
+    const existing = await VideoModel.exists({
+        videoId: { $in: prepared.map((p) => p.resolvedVideoId) }
     });
+    if (existing) {
+        throw new ApiError(409, 'One or more video IDs already exist. Please start a new upload session.');
+    }
 
-    const videoDoc = await VideoModel.create({
-        videoId: resolvedVideoId,
-        title,
-        description,
-        originalFileName: sanitizedFileName,
-        mimeType,
-        fileSize,
-        s3Key,
-        status: STATUS.UPLOADING
-    });
+    const uploads = await Promise.all(
+        prepared.map(async (item) => {
+            const putCommand = new PutObjectCommand({
+                Bucket: bucket,
+                Key: item.s3Key,
+                ContentType: item.mimeType,
+                ContentLength: item.fileSize,
+                Metadata: {
+                    videoid: item.resolvedVideoId
+                }
+            });
+
+            const uploadUrl = await getSignedUrl(getS3Client(), putCommand, {
+                expiresIn: CONSTANTS.S3.PRESIGNED_EXPIRES_IN,
+                unhoistableHeaders: new Set(['content-type']),
+                signableHeaders: new Set(['content-type', 'content-length'])
+            });
+
+            const videoDoc = await VideoModel.create({
+                videoId: item.resolvedVideoId,
+                title: item.title,
+                description: item.description || '',
+                originalFileName: item.sanitizedFileName,
+                mimeType: item.mimeType,
+                fileSize: item.fileSize,
+                s3Key: item.s3Key,
+                status: STATUS.UPLOADING
+            });
+
+            return {
+                video: serializeVideo(videoDoc),
+                uploadUrl,
+                expiresIn: CONSTANTS.S3.PRESIGNED_EXPIRES_IN,
+                requiredHeaders: {
+                    'Content-Type': item.mimeType
+                }
+            };
+        })
+    );
 
     return {
-        video: serializeVideo(videoDoc),
-        uploadUrl,
-        expiresIn: CONSTANTS.S3.PRESIGNED_EXPIRES_IN,
-        requiredHeaders: {
-            'Content-Type': mimeType
-        }
+        uploads,
+        count: uploads.length
     };
 }
 
@@ -135,7 +177,7 @@ export async function getVideoById(videoId) {
 }
 
 export default {
-    createPresignedUpload,
+    createBatchPresignedUploads,
     failUpload,
     listVideos,
     getVideoById

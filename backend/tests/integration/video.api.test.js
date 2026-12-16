@@ -5,7 +5,7 @@ import { CONSTANTS } from '../../src/config/constants.js';
 
 vi.mock('../../src/services/v1/video.service.js', () => ({
     default: {
-        createPresignedUpload: vi.fn(),
+        createBatchPresignedUploads: vi.fn(),
         failUpload: vi.fn(),
         listVideos: vi.fn(),
         getVideoById: vi.fn()
@@ -26,66 +26,83 @@ describe('Video API integration', () => {
         expect(res.body).toEqual({ status: 'OK' });
     });
 
-    it('POST /api/v1/videos/presigned-url rejects unsafe videoId with 400', async () => {
+    it('POST /api/v1/videos/presigned-urls/batch rejects unsafe videoId with 400', async () => {
         const res = await request(app)
-            .post('/api/v1/videos/presigned-url')
+            .post('/api/v1/videos/presigned-urls/batch')
             .send({
-                videoId: '../../etc/passwd',
-                title: 'My Video',
-                originalFileName: 'clip.mp4',
-                mimeType: 'video/mp4',
-                fileSize: 2048
+                videos: [
+                    {
+                        videoId: '../../etc/passwd',
+                        title: 'My Video',
+                        originalFileName: 'clip.mp4',
+                        mimeType: 'video/mp4',
+                        fileSize: 2048
+                    }
+                ]
             });
 
         expect(res.status).toBe(400);
         expect(res.body.success).toBe(false);
-        expect(videoService.createPresignedUpload).not.toHaveBeenCalled();
+        expect(videoService.createBatchPresignedUploads).not.toHaveBeenCalled();
     });
 
-    it('POST /api/v1/videos/presigned-url rejects disallowed MIME type with 400', async () => {
+    it('POST /api/v1/videos/presigned-urls/batch rejects disallowed MIME type with 400', async () => {
         const res = await request(app)
-            .post('/api/v1/videos/presigned-url')
+            .post('/api/v1/videos/presigned-urls/batch')
             .send({
-                videoId: generateVideoId(),
-                title: 'XSS Attempt',
-                originalFileName: 'exploit.mp4',
-                mimeType: 'text/html',
-                fileSize: 2048
+                videos: [
+                    {
+                        videoId: generateVideoId(),
+                        title: 'XSS Attempt',
+                        originalFileName: 'exploit.mp4',
+                        mimeType: 'text/html',
+                        fileSize: 2048
+                    }
+                ]
             });
 
         expect(res.status).toBe(400);
         expect(res.body.success).toBe(false);
     });
 
-    it('POST /api/v1/videos/presigned-url returns 201 when videoId is valid or omitted', async () => {
+    it('POST /api/v1/videos/presigned-urls/batch returns 201 for single video when videoId is omitted', async () => {
         const videoId = generateVideoId();
-        videoService.createPresignedUpload.mockResolvedValue({
-            video: {
-                videoId,
-                title: 'Demo',
-                status: CONSTANTS.VIDEO.STATUS.UPLOADING,
-                s3Key: `raw-videos/${videoId}.mp4`
-            },
-            uploadUrl: 'https://s3.example.com/signed',
-            expiresIn: 300,
-            requiredHeaders: {
-                'Content-Type': 'video/mp4'
-            }
+        videoService.createBatchPresignedUploads.mockResolvedValue({
+            count: 1,
+            uploads: [
+                {
+                    video: {
+                        videoId,
+                        title: 'Demo',
+                        status: CONSTANTS.VIDEO.STATUS.UPLOADING,
+                        s3Key: `raw-videos/${videoId}.mp4`
+                    },
+                    uploadUrl: 'https://s3.example.com/signed',
+                    expiresIn: 300,
+                    requiredHeaders: {
+                        'Content-Type': 'video/mp4'
+                    }
+                }
+            ]
         });
 
         const res = await request(app)
-            .post('/api/v1/videos/presigned-url')
+            .post('/api/v1/videos/presigned-urls/batch')
             .send({
-                title: 'Demo',
-                originalFileName: 'demo.mp4',
-                mimeType: 'video/mp4',
-                fileSize: 2048
+                videos: [
+                    {
+                        title: 'Demo',
+                        originalFileName: 'demo.mp4',
+                        mimeType: 'video/mp4',
+                        fileSize: 2048
+                    }
+                ]
             });
 
         expect(res.status).toBe(201);
         expect(res.body.success).toBe(true);
-        expect(res.body.payload.video.videoId).toBe(videoId);
-        expect(res.body.payload.uploadUrl).toBe('https://s3.example.com/signed');
+        expect(res.body.payload.uploads[0].video.videoId).toBe(videoId);
+        expect(res.body.payload.uploads[0].uploadUrl).toBe('https://s3.example.com/signed');
     });
 
     it('POST /api/v1/videos/:videoId/fail rejects unsafe videoId param with 400', async () => {
@@ -106,5 +123,83 @@ describe('Video API integration', () => {
             .send({ reason: 'Network error' });
         expect(res.status).toBe(200);
         expect(res.body.payload.video.status).toBe(CONSTANTS.VIDEO.STATUS.FAILED);
+    });
+
+    it('POST /api/v1/videos/presigned-urls/batch rejects more than 10 videos with 400', async () => {
+        const videos = Array.from({ length: 11 }, (_, i) => ({
+            title: `Clip ${i + 1}`,
+            originalFileName: `clip-${i + 1}.mp4`,
+            mimeType: 'video/mp4',
+            fileSize: 2048
+        }));
+
+        const res = await request(app)
+            .post('/api/v1/videos/presigned-urls/batch')
+            .send({ videos });
+
+        expect(res.status).toBe(400);
+        expect(res.body.success).toBe(false);
+        expect(videoService.createBatchPresignedUploads).not.toHaveBeenCalled();
+    });
+
+    it('POST /api/v1/videos/presigned-urls/batch rejects any video > 500 MB with 400', async () => {
+        const res = await request(app)
+            .post('/api/v1/videos/presigned-urls/batch')
+            .send({
+                videos: [
+                    {
+                        title: 'Normal',
+                        originalFileName: 'ok.mp4',
+                        mimeType: 'video/mp4',
+                        fileSize: 2048
+                    },
+                    {
+                        title: 'Too Big',
+                        originalFileName: 'huge.mp4',
+                        mimeType: 'video/mp4',
+                        fileSize: CONSTANTS.VIDEO.MAX_SIZE_BYTES + 1
+                    }
+                ]
+            });
+
+        expect(res.status).toBe(400);
+        expect(res.body.success).toBe(false);
+        expect(videoService.createBatchPresignedUploads).not.toHaveBeenCalled();
+    });
+
+    it('POST /api/v1/videos/presigned-urls/batch returns 201 for valid batch', async () => {
+        const id1 = generateVideoId();
+        const id2 = generateVideoId();
+        videoService.createBatchPresignedUploads.mockResolvedValue({
+            count: 2,
+            uploads: [
+                {
+                    video: { videoId: id1, title: 'One', status: CONSTANTS.VIDEO.STATUS.UPLOADING },
+                    uploadUrl: 'https://s3.example.com/1',
+                    expiresIn: 300,
+                    requiredHeaders: { 'Content-Type': 'video/mp4' }
+                },
+                {
+                    video: { videoId: id2, title: 'Two', status: CONSTANTS.VIDEO.STATUS.UPLOADING },
+                    uploadUrl: 'https://s3.example.com/2',
+                    expiresIn: 300,
+                    requiredHeaders: { 'Content-Type': 'video/mp4' }
+                }
+            ]
+        });
+
+        const res = await request(app)
+            .post('/api/v1/videos/presigned-urls/batch')
+            .send({
+                videos: [
+                    { title: 'One', originalFileName: 'one.mp4', mimeType: 'video/mp4', fileSize: 2048 },
+                    { title: 'Two', originalFileName: 'two.mp4', mimeType: 'video/mp4', fileSize: 4096 }
+                ]
+            });
+
+        expect(res.status).toBe(201);
+        expect(res.body.success).toBe(true);
+        expect(res.body.payload.count).toBe(2);
+        expect(res.body.payload.uploads).toHaveLength(2);
     });
 });

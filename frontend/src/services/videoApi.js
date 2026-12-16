@@ -16,25 +16,11 @@ async function parseJsonResponse(res) {
   return data?.payload;
 }
 
-export async function requestPresignedUpload({
-  videoId,
-  title,
-  description,
-  originalFileName,
-  mimeType,
-  fileSize,
-}) {
-  const res = await fetch(`${API_BASE_URL}/videos/presigned-url`, {
+export async function requestBatchPresignedUploads(videos) {
+  const res = await fetch(`${API_BASE_URL}/videos/presigned-urls/batch`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      ...(videoId ? { videoId } : {}),
-      title,
-      description,
-      originalFileName,
-      mimeType,
-      fileSize,
-    }),
+    body: JSON.stringify({ videos }),
   });
 
   return parseJsonResponse(res);

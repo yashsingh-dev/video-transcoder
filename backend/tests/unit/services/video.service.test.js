@@ -36,15 +36,18 @@ describe('video.service', () => {
             updatedAt: new Date()
         }));
 
-        const res = await videoService.createPresignedUpload({
-            videoId,
-            title: 'Alpine Clip',
-            description: '',
-            originalFileName: '../../evil/payload.html',
-            mimeType: 'video/mp4',
-            fileSize: 2048
-        });
+        const batchRes = await videoService.createBatchPresignedUploads([
+            {
+                videoId,
+                title: 'Alpine Clip',
+                description: '',
+                originalFileName: '../../evil/payload.html',
+                mimeType: 'video/mp4',
+                fileSize: 2048
+            }
+        ]);
 
+        const res = batchRes.uploads[0];
         expect(res.uploadUrl).toBe('https://s3.example.com/signed-url');
         expect(res.video.s3Key).toBe(`raw-videos/${videoId}.mp4`);
         expect(res.video.originalFileName).toBe('payload.html');
@@ -72,14 +75,17 @@ describe('video.service', () => {
             updatedAt: new Date()
         }));
 
-        const res = await videoService.createPresignedUpload({
-            title: 'Auto ID Clip',
-            description: '',
-            originalFileName: 'clip.mp4',
-            mimeType: 'video/mp4',
-            fileSize: 2048
-        });
+        const batchRes = await videoService.createBatchPresignedUploads([
+            {
+                title: 'Auto ID Clip',
+                description: '',
+                originalFileName: 'clip.mp4',
+                mimeType: 'video/mp4',
+                fileSize: 2048
+            }
+        ]);
 
+        const res = batchRes.uploads[0];
         expect(isSafeVideoId(res.video.videoId)).toBe(true);
         expect(res.video.s3Key).toBe(`raw-videos/${res.video.videoId}.mp4`);
     });
@@ -88,14 +94,16 @@ describe('video.service', () => {
         VideoModel.exists.mockResolvedValue({ _id: '1' });
 
         await expect(
-            videoService.createPresignedUpload({
-                videoId: generateVideoId(),
-                title: 'Dup',
-                description: '',
-                originalFileName: 'a.mp4',
-                mimeType: 'video/mp4',
-                fileSize: 2048
-            })
+            videoService.createBatchPresignedUploads([
+                {
+                    videoId: generateVideoId(),
+                    title: 'Dup',
+                    description: '',
+                    originalFileName: 'a.mp4',
+                    mimeType: 'video/mp4',
+                    fileSize: 2048
+                }
+            ])
         ).rejects.toMatchObject({ statusCode: 409 });
     });
 
@@ -121,5 +129,61 @@ describe('video.service', () => {
         });
         const failed = await videoService.failUpload(videoId, 'ffmpeg crash');
         expect(failed.status).toBe(CONSTANTS.VIDEO.STATUS.FAILED);
+    });
+
+    it('creates batch presigned URLs for up to 10 videos', async () => {
+        VideoModel.exists.mockResolvedValue(null);
+        mockGetSignedUrl.mockResolvedValue('https://s3.example.com/signed-batch');
+        VideoModel.create.mockImplementation(async (doc) => ({
+            ...doc,
+            createdAt: new Date(),
+            updatedAt: new Date()
+        }));
+
+        const res = await videoService.createBatchPresignedUploads([
+            {
+                title: 'Clip 1',
+                description: '',
+                originalFileName: 'clip1.mp4',
+                mimeType: 'video/mp4',
+                fileSize: 2048
+            },
+            {
+                title: 'Clip 2',
+                description: 'Second clip',
+                originalFileName: 'clip2.webm',
+                mimeType: 'video/webm',
+                fileSize: 4096
+            }
+        ]);
+
+        expect(res.count).toBe(2);
+        expect(res.uploads).toHaveLength(2);
+        expect(res.uploads[0].video.s3Key).toMatch(/^raw-videos\/.+\.mp4$/);
+        expect(res.uploads[1].video.s3Key).toMatch(/^raw-videos\/.+\.webm$/);
+    });
+
+    it('rejects batch upload exceeding 10 videos or 500 MB per video', async () => {
+        const eleven = Array.from({ length: 11 }, (_, i) => ({
+            title: `Clip ${i}`,
+            originalFileName: `clip${i}.mp4`,
+            mimeType: 'video/mp4',
+            fileSize: 2048
+        }));
+
+        await expect(videoService.createBatchPresignedUploads(eleven)).rejects.toMatchObject({
+            statusCode: 400
+        });
+
+        await expect(
+            videoService.createBatchPresignedUploads([
+                {
+                    title: 'Oversized',
+                    originalFileName: 'huge.mp4',
+                    mimeType: 'video/mp4',
+                    fileSize: CONSTANTS.VIDEO.MAX_SIZE_BYTES + 1
+                }
+            ])
+        ).rejects.toMatchObject({ statusCode: 400 });
     });
 });
