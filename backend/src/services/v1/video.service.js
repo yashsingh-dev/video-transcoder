@@ -87,13 +87,6 @@ export async function createBatchPresignedUploads(videos) {
         };
     });
 
-    const existing = await VideoModel.exists({
-        videoId: { $in: prepared.map((p) => p.resolvedVideoId) }
-    });
-    if (existing) {
-        throw new ApiError(409, 'One or more video IDs already exist. Please start a new upload session.');
-    }
-
     const uploads = await Promise.all(
         prepared.map(async (item) => {
             const putCommand = new PutObjectCommand({
