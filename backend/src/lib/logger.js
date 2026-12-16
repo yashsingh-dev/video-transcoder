@@ -9,10 +9,25 @@ export const logger = pino({
         paths: [
             'req.headers.authorization',
             'req.headers.cookie',
+            '*.password',
+            '*.confirmPassword',
+            '*.token',
+            '*.accessToken',
+            '*.refreshToken',
             '*.secret',
+            '*.secretKey',
             '*.accessKeyId',
             '*.secretAccessKey',
-            'uploadUrl'
+            '*.uploadUrl',
+            'reqBody.password',
+            'reqBody.confirmPassword',
+            'reqBody.token',
+            'reqBody.secret',
+            'resBody.token',
+            'resBody.accessToken',
+            'resBody.refreshToken',
+            'resBody.payload.uploadUrl',
+            'resBody.payload.token'
         ],
         censor: '[REDACTED]'
     },
