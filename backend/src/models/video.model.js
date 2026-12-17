@@ -39,10 +39,22 @@ const videoSchema = new mongoose.Schema(
             min: CONSTANTS.VIDEO.MIN_SIZE_BYTES,
             max: CONSTANTS.VIDEO.MAX_SIZE_BYTES
         },
+        s3Bucket: {
+            type: String,
+            default: null
+        },
         s3Key: {
             type: String,
             required: true,
             unique: true
+        },
+        queuedInRedis: {
+            type: Boolean,
+            default: false
+        },
+        workerTaskId: {
+            type: String,
+            default: null
         },
         status: {
             type: String,
@@ -84,8 +96,6 @@ const videoSchema = new mongoose.Schema(
     }
 );
 
-const VideoModel = mongoose.models.Video || mongoose.model('Video', videoSchema);
-
 videoSchema.index(
     { createdAt: 1 },
     {
@@ -93,5 +103,7 @@ videoSchema.index(
         partialFilterExpression: { status: CONSTANTS.VIDEO.STATUS.UPLOADING }
     }
 );
+
+const VideoModel = mongoose.models.Video || mongoose.model('Video', videoSchema);
 
 export default VideoModel;
