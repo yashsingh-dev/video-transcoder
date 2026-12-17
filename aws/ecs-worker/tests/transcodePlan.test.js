@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   buildFfmpegArgs,
   buildMasterPlaylist,
+  buildThumbnailArgs,
   parseProbeMetadata,
   selectDownwardLadder,
 } from '../src/transcodePlan.js';
@@ -77,5 +78,26 @@ describe('transcodePlan', () => {
         3600
       )
     ).toThrow();
+  });
+
+  it('extracts thumbnail at 00:00:02 when duration > 2s, or 00:00:00 when <= 2s', () => {
+    const longArgs = buildThumbnailArgs({
+      inputPath: '/tmp/in.mp4',
+      outputPath: '/tmp/out/thumbnail.jpg',
+      durationSeconds: 31,
+      isPortrait: false,
+    });
+    expect(longArgs).toContain('00:00:02');
+    expect(longArgs).toContain('scale=640:-2');
+    expect(longArgs).toContain('-vframes');
+
+    const shortArgs = buildThumbnailArgs({
+      inputPath: '/tmp/in.mp4',
+      outputPath: '/tmp/out/thumbnail.jpg',
+      durationSeconds: 2,
+      isPortrait: true,
+    });
+    expect(shortArgs).toContain('00:00:00');
+    expect(shortArgs).toContain('scale=-2:640');
   });
 });

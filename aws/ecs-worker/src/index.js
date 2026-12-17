@@ -9,6 +9,7 @@ import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } fro
 import {
   buildFfmpegArgs,
   buildMasterPlaylist,
+  buildThumbnailArgs,
   parseProbeMetadata,
   selectDownwardLadder,
 } from './transcodePlan.js';
@@ -126,11 +127,14 @@ async function uploadDirectoryToS3(localDir, outputBucket, s3Prefix, concurrency
     while (index < allFiles.length) {
       const file = allFiles[index++];
       const isPlaylist = file.name.endsWith('.m3u8');
+      const isJpeg = file.name.endsWith('.jpg') || file.name.endsWith('.jpeg');
       const contentType = isPlaylist
         ? 'application/vnd.apple.mpegurl'
         : file.name.endsWith('.ts')
           ? 'video/mp2t'
-          : 'application/octet-stream';
+          : isJpeg
+            ? 'image/jpeg'
+            : 'application/octet-stream';
 
       await s3.send(
         new PutObjectCommand({
@@ -225,9 +229,19 @@ async function processJob(rawJob, videos) {
     const masterContent = buildMasterPlaylist(ladder, meta.isPortrait, meta.hasAudio);
     await fs.writeFile(path.join(outputDir, 'master.m3u8'), masterContent, 'utf8');
 
+    const thumbnailPath = path.join(outputDir, 'thumbnail.jpg');
+    const thumbnailArgs = buildThumbnailArgs({
+      inputPath,
+      outputPath: thumbnailPath,
+      durationSeconds: meta.durationSeconds,
+      isPortrait: meta.isPortrait,
+    });
+    console.log(`[${videoId}] Extracting thumbnail from source video...`);
+    await runCommand('ffmpeg', thumbnailArgs, 30_000);
+
     const outputBucket = process.env.OUTPUT_S3_BUCKET_NAME || bucket;
     const outputPrefix = `processed/${videoId}`;
-    console.log(`[${videoId}] Uploading HLS output to s3://${outputBucket}/${outputPrefix}/...`);
+    console.log(`[${videoId}] Uploading HLS output & thumbnail to s3://${outputBucket}/${outputPrefix}/...`);
     await uploadDirectoryToS3(outputDir, outputBucket, outputPrefix);
 
     await videos.updateOne(
@@ -236,6 +250,7 @@ async function processJob(rawJob, videos) {
         $set: {
           status: 'processed',
           masterPlaylistKey: `${outputPrefix}/master.m3u8`,
+          thumbnailKey: `${outputPrefix}/thumbnail.jpg`,
           resolutions: ladder.map((r) => r.label),
           durationSeconds: meta.durationSeconds,
           processedAt: new Date(),

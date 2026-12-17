@@ -31,6 +31,7 @@ function serializeVideo(doc) {
         status: doc.status,
         failureReason: doc.failureReason ?? null,
         masterPlaylistKey: doc.masterPlaylistKey ?? null,
+        thumbnailKey: doc.thumbnailKey ?? null,
         resolutions: doc.resolutions ?? [],
         durationSeconds: doc.durationSeconds ?? null,
         uploadedAt: doc.uploadedAt ?? null,

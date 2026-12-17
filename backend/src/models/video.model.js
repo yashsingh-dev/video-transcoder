@@ -70,6 +70,10 @@ const videoSchema = new mongoose.Schema(
             type: String,
             default: null
         },
+        thumbnailKey: {
+            type: String,
+            default: null
+        },
         resolutions: {
             type: [String],
             default: []

@@ -117,3 +117,23 @@ export function buildMasterPlaylist(ladder, isPortrait, hasAudio = true) {
 
   return `${lines.join('\n')}\n`;
 }
+
+export function buildThumbnailArgs({ inputPath, outputPath, durationSeconds, isPortrait = false }) {
+  const seekTime = Number(durationSeconds) > 2 ? '00:00:02' : '00:00:00';
+  const scaleFilter = isPortrait ? 'scale=-2:640' : 'scale=640:-2';
+
+  return [
+    '-y',
+    '-ss',
+    seekTime,
+    '-i',
+    inputPath,
+    '-vframes',
+    '1',
+    '-vf',
+    scaleFilter,
+    '-q:v',
+    '3',
+    outputPath,
+  ];
+}
