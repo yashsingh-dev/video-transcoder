@@ -202,4 +202,34 @@ describe('Video API integration', () => {
         expect(res.body.payload.count).toBe(2);
         expect(res.body.payload.uploads).toHaveLength(2);
     });
+
+    it('GET /api/v1/videos returns paginated videos defaulting to page=1 and limit=20', async () => {
+        videoService.listVideos.mockResolvedValue({
+            videos: [{ videoId: generateVideoId(), title: 'DB Video', status: 'processed' }],
+            pagination: {
+                page: 1,
+                limit: 20,
+                total: 1,
+                totalPages: 1,
+                hasNextPage: false,
+                hasPrevPage: false
+            }
+        });
+
+        const res = await request(app).get('/api/v1/videos');
+
+        expect(res.status).toBe(200);
+        expect(res.body.success).toBe(true);
+        expect(videoService.listVideos).toHaveBeenCalledWith({ page: 1, limit: 20 });
+        expect(res.body.payload.videos).toHaveLength(1);
+        expect(res.body.payload.pagination.limit).toBe(20);
+    });
+
+    it('GET /api/v1/videos rejects invalid page query param with 400', async () => {
+        const res = await request(app).get('/api/v1/videos?page=0&limit=20');
+
+        expect(res.status).toBe(400);
+        expect(res.body.success).toBe(false);
+        expect(videoService.listVideos).not.toHaveBeenCalled();
+    });
 });

@@ -14,7 +14,8 @@ vi.mock('../../../src/models/video.model.js', () => ({
         create: vi.fn(),
         findOne: vi.fn(),
         findOneAndUpdate: vi.fn(),
-        find: vi.fn()
+        find: vi.fn(),
+        countDocuments: vi.fn()
     }
 }));
 
@@ -90,16 +91,24 @@ describe('video.service', () => {
         expect(res.video.s3Key).toBe(`raw-videos/${res.video.videoId}.mp4`);
     });
 
-    it('rejects duplicate videoId with 409', async () => {
-        VideoModel.exists.mockResolvedValue({ _id: '1' });
+    it('rejects duplicate videoId in batch with 409', async () => {
+        const duplicateId = generateVideoId();
 
         await expect(
             videoService.createBatchPresignedUploads([
                 {
-                    videoId: generateVideoId(),
-                    title: 'Dup',
+                    videoId: duplicateId,
+                    title: 'Dup 1',
                     description: '',
                     originalFileName: 'a.mp4',
+                    mimeType: 'video/mp4',
+                    fileSize: 2048
+                },
+                {
+                    videoId: duplicateId,
+                    title: 'Dup 2',
+                    description: '',
+                    originalFileName: 'b.mp4',
                     mimeType: 'video/mp4',
                     fileSize: 2048
                 }
@@ -185,5 +194,50 @@ describe('video.service', () => {
                 }
             ])
         ).rejects.toMatchObject({ statusCode: 400 });
+    });
+
+    it('lists videos with pagination metadata (default limit 20)', async () => {
+        const mockLean = vi.fn().mockResolvedValue([
+            {
+                _id: '6b23bf2ee7feb638a34301d0',
+                videoId: generateVideoId(),
+                title: 'LoadTest Video',
+                description: 'Desc',
+                originalFileName: 'sample.mp4',
+                mimeType: 'video/mp4',
+                fileSize: 9840497,
+                s3Bucket: 'video-transcoder-raw-uploads',
+                s3Key: 'raw-videos/abc.mp4',
+                queuedInRedis: true,
+                workerTaskId: 'worker-1',
+                status: CONSTANTS.VIDEO.STATUS.PROCESSED,
+                resolutions: ['720p', '480p'],
+                durationSeconds: 31
+            }
+        ]);
+        const mockLimit = vi.fn().mockReturnValue({ lean: mockLean });
+        const mockSkip = vi.fn().mockReturnValue({ limit: mockLimit });
+        const mockSort = vi.fn().mockReturnValue({ skip: mockSkip });
+        VideoModel.find.mockReturnValue({ sort: mockSort });
+        VideoModel.countDocuments.mockResolvedValue(25);
+
+        const result = await videoService.listVideos({ page: 1, limit: 20 });
+
+        expect(mockSort).toHaveBeenCalledWith({ createdAt: -1 });
+        expect(mockSkip).toHaveBeenCalledWith(0);
+        expect(mockLimit).toHaveBeenCalledWith(20);
+        expect(result.videos).toHaveLength(1);
+        expect(result.videos[0]._id).toBe('6b23bf2ee7feb638a34301d0');
+        expect(result.videos[0].s3Bucket).toBe('video-transcoder-raw-uploads');
+        expect(result.videos[0].queuedInRedis).toBe(true);
+        expect(result.videos[0].workerTaskId).toBe('worker-1');
+        expect(result.pagination).toEqual({
+            page: 1,
+            limit: 20,
+            total: 25,
+            totalPages: 2,
+            hasNextPage: true,
+            hasPrevPage: false
+        });
     });
 });

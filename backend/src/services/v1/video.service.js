@@ -17,19 +17,23 @@ function sanitizeOriginalFileName(fileName) {
 
 function serializeVideo(doc) {
     return {
+        _id: doc._id ? String(doc._id) : undefined,
         videoId: doc.videoId,
         title: doc.title,
         description: doc.description,
         originalFileName: doc.originalFileName,
         mimeType: doc.mimeType,
         fileSize: doc.fileSize,
+        s3Bucket: doc.s3Bucket ?? null,
         s3Key: doc.s3Key,
+        queuedInRedis: Boolean(doc.queuedInRedis),
+        workerTaskId: doc.workerTaskId ?? null,
         status: doc.status,
-        failureReason: doc.failureReason,
+        failureReason: doc.failureReason ?? null,
         masterPlaylistKey: doc.masterPlaylistKey ?? null,
         resolutions: doc.resolutions ?? [],
         durationSeconds: doc.durationSeconds ?? null,
-        uploadedAt: doc.uploadedAt,
+        uploadedAt: doc.uploadedAt ?? null,
         processingStartedAt: doc.processingStartedAt ?? null,
         processedAt: doc.processedAt ?? null,
         createdAt: doc.createdAt,
@@ -162,9 +166,29 @@ export async function failUpload(videoId, reason) {
     return serializeVideo(updated);
 }
 
-export async function listVideos() {
-    const videos = await VideoModel.find().sort({ createdAt: -1 }).limit(50).lean();
-    return videos.map(serializeVideo);
+export async function listVideos({ page = 1, limit = 20 } = {}) {
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
+    const skip = (safePage - 1) * safeLimit;
+
+    const [videos, total] = await Promise.all([
+        VideoModel.find().sort({ createdAt: -1 }).skip(skip).limit(safeLimit).lean(),
+        VideoModel.countDocuments()
+    ]);
+
+    const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+
+    return {
+        videos: videos.map(serializeVideo),
+        pagination: {
+            page: safePage,
+            limit: safeLimit,
+            total,
+            totalPages,
+            hasNextPage: safePage < totalPages,
+            hasPrevPage: safePage > 1
+        }
+    };
 }
 
 export async function getVideoById(videoId) {

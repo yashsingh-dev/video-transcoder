@@ -16,6 +16,15 @@ async function parseJsonResponse(res) {
   return data?.payload;
 }
 
+export async function fetchVideos({ page = 1, limit = 20 } = {}) {
+  const params = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+  });
+  const res = await fetch(`${API_BASE_URL}/videos?${params.toString()}`);
+  return parseJsonResponse(res);
+}
+
 export async function requestBatchPresignedUploads(videos) {
   const res = await fetch(`${API_BASE_URL}/videos/presigned-urls/batch`, {
     method: 'POST',

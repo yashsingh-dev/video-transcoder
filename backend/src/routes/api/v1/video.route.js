@@ -4,12 +4,13 @@ import validate from '../../../middlewares/validate.middleware.js';
 import {
     existingVideoIdParamSchema,
     failUploadSchema,
+    listVideosQuerySchema,
     requestBatchPresignedUrlsSchema
 } from '../../../lib/schemas.js';
 
 const router = express.Router();
 
-router.get('/', videoController.listVideos);
+router.get('/', validate(listVideosQuerySchema, 'query'), videoController.listVideos);
 router.get('/:videoId/status', validate(existingVideoIdParamSchema, 'params'), videoController.getVideoStatus);
 router.get('/:videoId', validate(existingVideoIdParamSchema, 'params'), videoController.getVideoById);
 

@@ -8,7 +8,11 @@ export const validate = (schema, source = 'body') => (req, res, next) => {
         return next(new ApiError(400, message));
     }
 
-    req[source] = result.data;
+    if (source === 'query') {
+        req.validatedQuery = result.data;
+    } else {
+        req[source] = result.data;
+    }
     next();
 };
 

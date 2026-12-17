@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { requestBatchPresignedUrlsSchema, requestPresignedUrlSchema } from '../../../src/lib/schemas.js';
+import {
+    listVideosQuerySchema,
+    requestBatchPresignedUrlsSchema,
+    requestPresignedUrlSchema
+} from '../../../src/lib/schemas.js';
 import { generateVideoId } from '../../../src/utils/videoId.utils.js';
 import { CONSTANTS } from '../../../src/config/constants.js';
 
@@ -84,5 +88,22 @@ describe('requestBatchPresignedUrlsSchema', () => {
         ];
         const result = requestBatchPresignedUrlsSchema.safeParse({ videos });
         expect(result.success).toBe(false);
+    });
+});
+
+describe('listVideosQuerySchema', () => {
+    it('defaults page to 1 and limit to 20', () => {
+        const result = listVideosQuerySchema.safeParse({});
+        expect(result.success).toBe(true);
+        expect(result.data).toEqual({ page: 1, limit: 20 });
+    });
+
+    it('coerces string query params and rejects out-of-range values', () => {
+        const valid = listVideosQuerySchema.safeParse({ page: '2', limit: '20' });
+        expect(valid.success).toBe(true);
+        expect(valid.data).toEqual({ page: 2, limit: 20 });
+
+        expect(listVideosQuerySchema.safeParse({ page: '0' }).success).toBe(false);
+        expect(listVideosQuerySchema.safeParse({ limit: '51' }).success).toBe(false);
     });
 });
