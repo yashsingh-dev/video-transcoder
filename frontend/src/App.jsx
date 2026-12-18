@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Navbar from './components/Navbar';
 import StreamLibrary from './components/StreamLibrary';
 import UploadStudio from './components/UploadStudio';
-import { fetchVideos } from './services/videoApi';
+import { fetchVideos, fetchVideoStatus } from './services/videoApi';
 
 const PAGE_LIMIT = 20;
 
@@ -23,6 +23,7 @@ export default function App() {
   });
   const [isLoadingVideos, setIsLoadingVideos] = useState(true);
   const [videosError, setVideosError] = useState('');
+  const [progressByVideoId, setProgressByVideoId] = useState({});
 
   const loadVideos = useCallback(async (targetPage = 1) => {
     setIsLoadingVideos(true);
@@ -65,6 +66,72 @@ export default function App() {
       controller.abort();
     };
   }, []);
+
+  const processingVideoIds = useMemo(
+    () =>
+      videos
+        .filter((v) => v.status === 'processing')
+        .map((v) => v.videoId)
+        .filter(Boolean),
+    [videos]
+  );
+
+  const processingIdsKey = processingVideoIds.join(',');
+
+  useEffect(() => {
+    if (activeTab !== 'stream' || !processingIdsKey) {
+      return undefined;
+    }
+
+    const ids = processingIdsKey.split(',');
+    let activeController = null;
+
+    const pollProgress = async () => {
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+
+      const results = await Promise.allSettled(
+        ids.map((videoId) =>
+          fetchVideoStatus(videoId, { signal: controller.signal })
+        )
+      );
+
+      if (controller.signal.aborted) return;
+
+      let shouldRefreshList = false;
+      const nextUpdates = {};
+
+      for (const result of results) {
+        if (result.status !== 'fulfilled' || !result.value?.videoId) continue;
+        const item = result.value;
+        nextUpdates[item.videoId] = {
+          status: item.status,
+          percent: item.percent ?? 0,
+          updatedAt: item.updatedAt ?? null,
+        };
+        if (item.status === 'processed' || item.status === 'failed') {
+          shouldRefreshList = true;
+        }
+      }
+
+      if (Object.keys(nextUpdates).length > 0) {
+        setProgressByVideoId((prev) => ({ ...prev, ...nextUpdates }));
+      }
+
+      if (shouldRefreshList) {
+        loadVideos(pagination.page);
+      }
+    };
+
+    pollProgress();
+    const intervalId = setInterval(pollProgress, 2000);
+
+    return () => {
+      clearInterval(intervalId);
+      activeController?.abort();
+    };
+  }, [activeTab, processingIdsKey, pagination.page, loadVideos]);
 
   const handleTabChange = (nextTab) => {
     setActiveTab(nextTab);
@@ -109,6 +176,7 @@ export default function App() {
             >
               <StreamLibrary
                 videos={videos}
+                progressByVideoId={progressByVideoId}
                 pagination={pagination}
                 isLoading={isLoadingVideos}
                 error={videosError}

@@ -25,6 +25,14 @@ export async function fetchVideos({ page = 1, limit = 20, signal } = {}) {
   return parseJsonResponse(res);
 }
 
+export async function fetchVideoStatus(videoId, { signal } = {}) {
+  const res = await fetch(
+    `${API_BASE_URL}/videos/${encodeURIComponent(videoId)}/status`,
+    { signal }
+  );
+  return parseJsonResponse(res);
+}
+
 export async function requestBatchPresignedUploads(videos) {
   const res = await fetch(`${API_BASE_URL}/videos/presigned-urls/batch`, {
     method: 'POST',

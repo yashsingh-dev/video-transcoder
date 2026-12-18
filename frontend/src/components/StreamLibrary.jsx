@@ -127,13 +127,14 @@ function YouTubeSkeletonCard() {
   );
 }
 
-function YouTubeVideoCard({ video }) {
+function YouTubeVideoCard({ video, liveProgress }) {
   const [imgError, setImgError] = useState(false);
 
-  const statusKey = String(video.status || 'unknown').toLowerCase();
+  const effectiveStatus = liveProgress?.status || video.status || 'unknown';
+  const statusKey = String(effectiveStatus).toLowerCase();
   const statusInfo = STATUS_CONFIG[statusKey] || {
-    label: video.status || 'Unknown',
-    pill: 'border-white/20 bg-black/60 text-zinc-200',
+    label: effectiveStatus || 'Unknown',
+    pill: 'border-white/20 bg-white/5 text-zinc-200',
     placeholderText: 'Status unknown',
     icon: Film,
     spin: false,
@@ -146,13 +147,16 @@ function YouTubeVideoCard({ video }) {
   const title = video.title?.trim() || 'Untitled Video';
   const description = video.description?.trim() || 'No description provided.';
   const resolutions = Array.isArray(video.resolutions) ? video.resolutions : [];
-  const isQueuedInRedis = Boolean(video.queuedInRedis);
   const formatTag = getFormatBadge(video.mimeType, video.originalFileName);
   const displayDate = video.processedAt || video.uploadedAt || video.createdAt;
+  const progressPercent =
+    typeof liveProgress?.percent === 'number'
+      ? Math.max(0, Math.min(100, Math.round(liveProgress.percent)))
+      : null;
 
   return (
     <article className="group flex flex-col">
-      {/* 16:9 YouTube Thumbnail Container */}
+      {/* 16:9 YouTube Thumbnail Container (Clean: duration only) */}
       <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#1C1C1C] ring-1 ring-white/[0.06] transition-all duration-200 group-hover:rounded-lg group-hover:ring-white/20">
         {showImage ? (
           <img
@@ -189,35 +193,6 @@ function YouTubeVideoCard({ video }) {
           </div>
         )}
 
-        {/* Top-left: Video Status Badge */}
-        <div className="absolute left-2.5 top-2.5">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold backdrop-blur-md ${statusInfo.pill}`}
-          >
-            <StatusIcon
-              className={`h-3 w-3 ${statusInfo.spin ? 'animate-spin' : ''}`}
-            />
-            {statusInfo.label}
-          </span>
-        </div>
-
-        {/* Top-right: queuedInRedis Green / Grey Dot */}
-        <div
-          className="absolute right-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-md bg-black/75 px-2 py-1 backdrop-blur-sm"
-          title={`queuedInRedis: ${isQueuedInRedis ? 'true' : 'false'}`}
-        >
-          <span
-            className={`h-2.5 w-2.5 rounded-full ${
-              isQueuedInRedis
-                ? 'bg-[#22C55E] shadow-[0_0_8px_rgba(34,197,94,0.95)]'
-                : 'bg-[#71717A]'
-            }`}
-          />
-          <span className="font-mono text-[10px] font-medium text-[#E5E5E5]">
-            Redis
-          </span>
-        </div>
-
         {/* Bottom-right: YouTube Duration Pill */}
         <div className="absolute bottom-2 right-2 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[11px] font-semibold tracking-tight text-white tabular-nums">
           {formatDurationBadge(video.durationSeconds)}
@@ -234,7 +209,7 @@ function YouTubeVideoCard({ video }) {
           {formatTag}
         </div>
 
-        {/* Title, Metadata, Description + Resolutions */}
+        {/* Title, Metadata, Status, Description + Resolutions */}
         <div className="min-w-0 flex-1">
           <h3
             className="line-clamp-2 text-[15px] font-semibold leading-snug text-[#F1F1F1] transition-colors group-hover:text-white"
@@ -250,6 +225,33 @@ function YouTubeVideoCard({ video }) {
             {video.originalFileName || 'Pending filename'} •{' '}
             {formatFileSize(video.fileSize)} • {formatRelativeTime(displayDate)}
           </p>
+
+          {/* Status Text & Live Redis Progress */}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusInfo.pill}`}
+            >
+              <StatusIcon
+                className={`h-3 w-3 ${statusInfo.spin ? 'animate-spin' : ''}`}
+              />
+              {statusInfo.label}
+            </span>
+
+            {statusKey === 'processing' && progressPercent !== null && (
+              <span className="font-mono text-[11px] font-semibold text-sky-300 tabular-nums">
+                {progressPercent}%
+              </span>
+            )}
+          </div>
+
+          {statusKey === 'processing' && progressPercent !== null && (
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#272727]">
+              <div
+                className="h-full rounded-full bg-sky-400 transition-all duration-300"
+                style={{ width: `${progressPercent}%` }}
+              />
+            </div>
+          )}
 
           {/* Description + All Resolutions */}
           <div className="mt-2 rounded-lg bg-[#181818] p-2.5 text-xs text-[#CCCCCC] ring-1 ring-white/[0.05]">
@@ -299,6 +301,7 @@ function YouTubeVideoCard({ video }) {
 
 export default function StreamLibrary({
   videos = [],
+  progressByVideoId = {},
   pagination,
   isLoading,
   error,
@@ -436,6 +439,7 @@ export default function StreamLibrary({
             <YouTubeVideoCard
               key={video._id || video.videoId}
               video={video}
+              liveProgress={progressByVideoId[video.videoId]}
             />
           ))}
         </div>
