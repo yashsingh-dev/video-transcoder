@@ -16,13 +16,17 @@ async function parseJsonResponse(res) {
   return data?.payload;
 }
 
-export async function fetchVideos({ page = 1, limit = 20, status, signal } = {}) {
+export async function fetchVideos({ page = 1, limit = 20, status, search, signal } = {}) {
   const params = new URLSearchParams({
     page: String(page),
     limit: String(limit),
   });
   if (status && status !== 'all') {
     params.set('status', status);
+  }
+  const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+  if (trimmedSearch) {
+    params.set('search', trimmedSearch);
   }
   const res = await fetch(`${API_BASE_URL}/videos?${params.toString()}`, { signal });
   return parseJsonResponse(res);

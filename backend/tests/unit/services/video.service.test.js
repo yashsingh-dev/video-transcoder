@@ -52,7 +52,7 @@ describe('video.service', () => {
         const res = batchRes.uploads[0];
         expect(res.uploadUrl).toBe('https://s3.example.com/signed-url');
         expect(res.video.s3Key).toBeUndefined();
-        expect(res.video.originalFileName).toBe('payload.html');
+        expect(res.video.originalFileName).toBeUndefined();
         expect(res.video.status).toBe(CONSTANTS.VIDEO.STATUS.UPLOADING);
 
         const [, putCommand, signOptions] = mockGetSignedUrl.mock.calls[0];
@@ -219,7 +219,8 @@ describe('video.service', () => {
         const mockLimit = vi.fn().mockReturnValue({ lean: mockLean });
         const mockSkip = vi.fn().mockReturnValue({ limit: mockLimit });
         const mockSort = vi.fn().mockReturnValue({ skip: mockSkip });
-        VideoModel.find.mockReturnValue({ sort: mockSort });
+        const mockSelect = vi.fn().mockReturnValue({ sort: mockSort });
+        VideoModel.find.mockReturnValue({ select: mockSelect });
         VideoModel.countDocuments.mockResolvedValue(25);
         VideoModel.aggregate.mockResolvedValue([
             { _id: CONSTANTS.VIDEO.STATUS.PROCESSED, count: 20 },
@@ -235,7 +236,7 @@ describe('video.service', () => {
         expect(result.videos).toHaveLength(1);
         expect(result.videos[0]._id).toBe('6b23bf2ee7feb638a34301d0');
         expect(result.videos[0].s3Bucket).toBeUndefined();
-        expect(result.videos[0].queuedInRedis).toBe(true);
+        expect(result.videos[0].queuedInRedis).toBeUndefined();
         expect(result.videos[0].workerTaskId).toBeUndefined();
         expect(result.statusCounts).toEqual({
             all: 25,
@@ -291,7 +292,8 @@ describe('video.service', () => {
             const mockLimit = vi.fn().mockReturnValue({ lean: mockLean });
             const mockSkip = vi.fn().mockReturnValue({ limit: mockLimit });
             const mockSort = vi.fn().mockReturnValue({ skip: mockSkip });
-            VideoModel.find.mockReturnValue({ sort: mockSort });
+            const mockSelect = vi.fn().mockReturnValue({ sort: mockSort });
+            VideoModel.find.mockReturnValue({ select: mockSelect });
             VideoModel.countDocuments.mockResolvedValue(2);
 
             const result = await videoService.listVideos({ page: 1, limit: 20 });

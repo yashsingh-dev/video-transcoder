@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Navbar from './components/Navbar';
 import StreamLibrary from './components/StreamLibrary';
@@ -35,7 +35,7 @@ export default function App() {
   });
 
   const loadVideos = useCallback(
-    async (targetPage = 1, targetStatus = statusFilter) => {
+    async (targetPage = 1, targetStatus = statusFilter, targetSearch = searchQuery) => {
       setIsLoadingVideos(true);
       setVideosError('');
       try {
@@ -43,6 +43,7 @@ export default function App() {
           page: targetPage,
           limit: PAGE_LIMIT,
           status: targetStatus,
+          search: targetSearch,
         });
         setVideos(data?.videos || []);
         if (data?.statusCounts) {
@@ -57,7 +58,7 @@ export default function App() {
         setIsLoadingVideos(false);
       }
     },
-    [statusFilter]
+    [statusFilter, searchQuery]
   );
 
   useEffect(() => {
@@ -158,15 +159,35 @@ export default function App() {
     };
   }, [activeTab, processingIdsKey, pagination.page, loadVideos]);
 
+  const searchDebounceRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+      }
+    };
+  }, []);
+
+  const handleSearchChange = (nextSearch) => {
+    setSearchQuery(nextSearch);
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+    }
+    searchDebounceRef.current = setTimeout(() => {
+      loadVideos(1, statusFilter, nextSearch);
+    }, 500);
+  };
+
   const handleStatusChange = (nextStatus) => {
     setStatusFilter(nextStatus);
-    loadVideos(1, nextStatus);
+    loadVideos(1, nextStatus, searchQuery);
   };
 
   const handleTabChange = (nextTab) => {
     setActiveTab(nextTab);
     if (nextTab === 'stream') {
-      loadVideos(1, statusFilter);
+      loadVideos(1, statusFilter, searchQuery);
     }
   };
 
@@ -177,7 +198,7 @@ export default function App() {
         onTabChange={handleTabChange}
         videoCount={pagination.total}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={handleSearchChange}
       />
 
       <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
@@ -213,9 +234,8 @@ export default function App() {
                 pagination={pagination}
                 isLoading={isLoadingVideos}
                 error={videosError}
-                searchQuery={searchQuery}
-                onPageChange={(nextPage) => loadVideos(nextPage, statusFilter)}
-                onRefresh={() => loadVideos(pagination.page, statusFilter)}
+                onPageChange={(nextPage) => loadVideos(nextPage, statusFilter, searchQuery)}
+                onRefresh={() => loadVideos(pagination.page, statusFilter, searchQuery)}
               />
             </motion.div>
           )}

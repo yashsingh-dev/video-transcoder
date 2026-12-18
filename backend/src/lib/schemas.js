@@ -89,6 +89,11 @@ export const listVideosQuerySchema = z.object({
         .default(20),
     status: z
         .enum(Object.values(CONSTANTS.VIDEO.STATUS))
+        .optional(),
+    search: z
+        .string()
+        .trim()
+        .max(120, 'Search query cannot exceed 120 characters.')
         .optional()
 });
 

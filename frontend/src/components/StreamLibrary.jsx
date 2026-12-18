@@ -145,10 +145,8 @@ function YouTubeVideoCard({ video, liveProgress }) {
   const showImage = Boolean(thumbnailSrc) && !imgError;
 
   const title = video.title?.trim() || 'Untitled Video';
-  const description = video.description?.trim() || 'No description provided.';
-  const resolutions = Array.isArray(video.resolutions) ? video.resolutions : [];
-  const formatTag = getFormatBadge(video.mimeType, video.originalFileName);
-  const displayDate = video.processedAt || video.uploadedAt || video.createdAt;
+  const formatTag = getFormatBadge(video.mimeType);
+  const displayDate = video.createdAt;
   const progressPercent =
     typeof liveProgress?.percent === 'number'
       ? Math.max(0, Math.min(100, Math.round(liveProgress.percent)))
@@ -218,12 +216,9 @@ function YouTubeVideoCard({ video, liveProgress }) {
             {title}
           </h3>
 
-          <p
-            className="mt-1 truncate text-xs text-[#AAAAAA]"
-            title={video.originalFileName || 'Unknown file'}
-          >
-            {video.originalFileName || 'Pending filename'} •{' '}
-            {formatFileSize(video.fileSize)} • {formatRelativeTime(displayDate)}
+          <p className="mt-1 truncate text-xs text-[#AAAAAA]">
+            {formatTag} • {formatFileSize(video.fileSize)} •{' '}
+            {formatRelativeTime(displayDate)}
           </p>
 
           {/* Status Text & Live Redis Progress */}
@@ -252,32 +247,6 @@ function YouTubeVideoCard({ video, liveProgress }) {
               />
             </div>
           )}
-
-          {/* Description + All Resolutions */}
-          <div className="mt-2 rounded-lg bg-[#181818] p-2.5 text-xs text-[#CCCCCC] ring-1 ring-white/[0.05]">
-            <p className="line-clamp-2 leading-relaxed text-[#BBBBBB]">
-              {description}
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2">
-              <span className="text-[11px] font-medium text-[#888888]">
-                Resolutions:
-              </span>
-              {resolutions.length > 0 ? (
-                resolutions.map((res) => (
-                  <span
-                    key={res}
-                    className="rounded bg-[#272727] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#F1F1F1]"
-                  >
-                    {res}
-                  </span>
-                ))
-              ) : (
-                <span className="text-[11px] italic text-[#717171]">
-                  Pending transcoding
-                </span>
-              )}
-            </div>
-          </div>
 
           {/* Failure Reason (shown when failed or failureReason exists) */}
           {(statusKey === 'failed' || video.failureReason) && (
@@ -308,7 +277,6 @@ export default function StreamLibrary({
   pagination,
   isLoading,
   error,
-  searchQuery = '',
   onPageChange,
   onRefresh,
 }) {
@@ -334,16 +302,7 @@ export default function StreamLibrary({
     return counts;
   }, [serverStatusCounts, videos]);
 
-  const filteredVideos = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return videos;
-    return videos.filter((video) => (
-      (video.title || '').toLowerCase().includes(q) ||
-      (video.description || '').toLowerCase().includes(q) ||
-      (video.videoId || '').toLowerCase().includes(q) ||
-      (video.originalFileName || '').toLowerCase().includes(q)
-    ));
-  }, [videos, searchQuery]);
+  const filteredVideos = videos;
 
   const currentPage = pagination?.page ?? 1;
   const totalPages = pagination?.totalPages ?? 1;

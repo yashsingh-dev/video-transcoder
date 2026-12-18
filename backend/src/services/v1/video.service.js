@@ -39,19 +39,13 @@ function serializeVideo(doc) {
         _id: doc._id ? String(doc._id) : undefined,
         videoId: doc.videoId,
         title: doc.title,
-        description: doc.description,
-        originalFileName: doc.originalFileName,
         mimeType: doc.mimeType,
         fileSize: doc.fileSize,
-        queuedInRedis: Boolean(doc.queuedInRedis),
         status: doc.status,
         failureReason: doc.failureReason ?? null,
         streamUrl: buildCloudFrontUrl(doc.masterPlaylistKey),
         thumbnailUrl: buildCloudFrontUrl(doc.thumbnailKey),
-        resolutions: doc.resolutions ?? [],
         durationSeconds: doc.durationSeconds ?? null,
-        uploadedAt: doc.uploadedAt ?? null,
-        processedAt: doc.processedAt ?? null,
         createdAt: doc.createdAt
     };
 }
@@ -181,14 +175,30 @@ export async function failUpload(videoId, reason) {
     return serializeVideo(updated);
 }
 
-export async function listVideos({ page = 1, limit = 20, status } = {}) {
+export async function listVideos({ page = 1, limit = 20, status, search } = {}) {
     const safePage = Math.max(1, Number(page) || 1);
     const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
     const skip = (safePage - 1) * safeLimit;
-    const filter = status ? { status } : {};
+    const filter = {};
+    if (status) {
+        filter.status = status;
+    }
+    const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+    if (trimmedSearch) {
+        const escaped = trimmedSearch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        filter.$or = [
+            { title: { $regex: escaped, $options: 'i' } },
+            { description: { $regex: escaped, $options: 'i' } }
+        ];
+    }
 
     const [videos, total, statusGroups] = await Promise.all([
-        VideoModel.find(filter).sort({ createdAt: -1 }).skip(skip).limit(safeLimit).lean(),
+        VideoModel.find(filter)
+            .select('-description -originalFileName -queuedInRedis -resolutions -uploadedAt -processedAt')
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(safeLimit)
+            .lean(),
         VideoModel.countDocuments(filter),
         VideoModel.aggregate([
             { $group: { _id: '$status', count: { $sum: 1 } } }

@@ -40,7 +40,7 @@ export default function Navbar({
                     onTabChange('stream');
                   }
                 }}
-                placeholder="Search videos by title, description, or ID"
+                placeholder="Search videos by title or description"
                 aria-label="Search videos"
                 className="h-10 w-full rounded-l-full border border-[#303030] bg-[#121212] pl-4 pr-9 text-sm text-[#F1F1F1] placeholder-[#888888] focus:border-[#1C62B9] focus:outline-none"
               />
