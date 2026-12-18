@@ -6,11 +6,11 @@ import {
   Clock,
   Film,
   Loader2,
-  Play,
   UploadCloud,
   XCircle,
 } from 'lucide-react';
 import { fetchVideoById } from '../services/videoApi';
+import HlsVideoPlayer from './HlsVideoPlayer';
 
 const STATUS_BADGES = {
   uploading: {
@@ -139,6 +139,7 @@ export default function VideoWatchPage({
 
   const thumbnailSrc = video?.thumbnailUrl || null;
   const showThumbnail = Boolean(thumbnailSrc) && !imgError;
+  const isPlayable = statusKey === 'processed' && Boolean(video?.streamUrl);
   const resolutions = Array.isArray(video?.resolutions) ? video.resolutions : [];
   const upNext = relatedVideos.filter((v) => v.videoId !== videoId).slice(0, 10);
 
@@ -168,49 +169,60 @@ export default function VideoWatchPage({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Primary Column: 16:9 Stage + Title + Description */}
           <div className="space-y-4 lg:col-span-8">
-            {/* 16:9 Player Placeholder (No streaming yet) */}
-            <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
-              {isLoading && !video ? (
-                <div className="flex h-full w-full animate-pulse items-center justify-center bg-[#181818]">
-                  <Loader2 className="h-8 w-8 animate-spin text-[#717171]" />
-                </div>
-              ) : showThumbnail ? (
-                <>
-                  <img
-                    src={thumbnailSrc}
-                    alt={video?.title || 'Video thumbnail'}
-                    onError={() => setImgError(true)}
-                    className="h-full w-full object-cover opacity-80"
-                  />
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/35">
-                    <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#FF0000]/90 text-white shadow-lg">
-                      <Play className="ml-1 h-7 w-7 fill-current" />
-                    </div>
-                    <span className="rounded-full bg-black/75 px-3 py-1 text-xs font-medium text-[#F1F1F1] backdrop-blur-sm">
-                      HLS streaming preview coming next
-                    </span>
+            {/* 16:9 HLS Player or Status Placeholder */}
+            {isPlayable ? (
+              <HlsVideoPlayer
+                key={video.streamUrl}
+                streamUrl={video.streamUrl}
+                posterUrl={video.thumbnailUrl}
+                title={video.title}
+              />
+            ) : (
+              <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
+                {isLoading && !video ? (
+                  <div className="flex h-full w-full animate-pulse items-center justify-center bg-[#181818]">
+                    <Loader2 className="h-8 w-8 animate-spin text-[#717171]" />
                   </div>
-                </>
-              ) : (
-                <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#161616] px-4 text-center">
-                  <StatusIcon
-                    className={`h-10 w-10 text-[#888888] ${statusInfo.spin ? 'animate-spin' : ''}`}
-                  />
-                  <p className="text-sm font-medium text-[#CCCCCC]">
-                    {statusInfo.label}
-                  </p>
-                  <p className="text-xs text-[#888888]">
-                    HLS streaming preview coming next
-                  </p>
-                </div>
-              )}
+                ) : showThumbnail ? (
+                  <>
+                    <img
+                      src={thumbnailSrc}
+                      alt={video?.title || 'Video thumbnail'}
+                      onError={() => setImgError(true)}
+                      className="h-full w-full object-cover opacity-80"
+                    />
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45">
+                      <StatusIcon
+                        className={`h-9 w-9 text-white ${statusInfo.spin ? 'animate-spin' : ''}`}
+                      />
+                      <span className="rounded-full bg-black/75 px-3 py-1 text-xs font-medium text-[#F1F1F1] backdrop-blur-sm">
+                        {statusKey === 'processed'
+                          ? 'Loading stream...'
+                          : `Video is ${statusInfo.label.toLowerCase()}`}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#161616] px-4 text-center">
+                    <StatusIcon
+                      className={`h-10 w-10 text-[#888888] ${statusInfo.spin ? 'animate-spin' : ''}`}
+                    />
+                    <p className="text-sm font-medium text-[#CCCCCC]">
+                      {statusInfo.label}
+                    </p>
+                    <p className="text-xs text-[#888888]">
+                      Playback will be available once transcoding finishes
+                    </p>
+                  </div>
+                )}
 
-              {video && (
-                <div className="absolute bottom-3 right-3 rounded bg-black/85 px-2 py-0.5 font-mono text-xs font-semibold text-white tabular-nums">
-                  {formatDuration(video.durationSeconds)}
-                </div>
-              )}
-            </div>
+                {video && (
+                  <div className="absolute bottom-3 right-3 rounded bg-black/85 px-2 py-0.5 font-mono text-xs font-semibold text-white tabular-nums">
+                    {formatDuration(video.durationSeconds)}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Title & Metadata */}
             {video && (
