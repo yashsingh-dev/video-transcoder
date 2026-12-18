@@ -232,7 +232,7 @@ export const handler = async (event) => {
   console.log('Queued transcode job:', job);
 
   // 3. Spin up an ECS Fargate worker if fewer than MAX_CONCURRENCY (5) are running
-  const ecsResult = await launchEcsTasks(redisClient, 1);
+  const ecsResult = await launchEcsTasks(redisClient);
 
   return {
     statusCode: 200,

@@ -301,11 +301,9 @@ describe('video.service', () => {
             expect(result.videos[0].thumbnailUrl).toBe(
                 'https://d111111abcdef8.cloudfront.net/cf/thumb.jpg'
             );
-            expect(result.videos[0].streamUrl).toBe(
-                'https://d111111abcdef8.cloudfront.net/cf/master.m3u8'
-            );
+            expect(result.videos[0].streamUrl).toBeUndefined();
             expect(result.videos[1].thumbnailUrl).toBeNull();
-            expect(result.videos[1].streamUrl).toBeNull();
+            expect(result.videos[1].streamUrl).toBeUndefined();
         } finally {
             if (previousCloudFrontUrl === undefined) {
                 delete process.env.CLOUDFRONT_URL;

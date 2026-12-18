@@ -43,7 +43,6 @@ function serializeVideo(doc) {
         fileSize: doc.fileSize,
         status: doc.status,
         failureReason: doc.failureReason ?? null,
-        streamUrl: buildCloudFrontUrl(doc.masterPlaylistKey),
         thumbnailUrl: buildCloudFrontUrl(doc.thumbnailKey),
         durationSeconds: doc.durationSeconds ?? null,
         createdAt: doc.createdAt
@@ -194,7 +193,7 @@ export async function listVideos({ page = 1, limit = 20, status, search } = {}) 
 
     const [videos, total, statusGroups] = await Promise.all([
         VideoModel.find(filter)
-            .select('-description -originalFileName -queuedInRedis -resolutions -uploadedAt -processedAt')
+            .select('-description -masterPlaylistKey -originalFileName -queuedInRedis -resolutions -uploadedAt -processedAt')
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(safeLimit)
