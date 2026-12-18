@@ -1,346 +1,473 @@
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
-  Database,
   Film,
-  HardDrive,
   Loader2,
   RefreshCw,
-  Server,
+  UploadCloud,
   XCircle,
 } from 'lucide-react';
 
-const STATUS_STYLES = {
-  processed: {
-    label: 'processed',
-    badge: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-300',
-    icon: CheckCircle2,
-  },
-  processing: {
-    label: 'processing',
-    badge: 'border-sky-400/35 bg-sky-500/15 text-sky-300',
-    icon: Loader2,
+const STATUS_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'processed', label: 'Processed' },
+  { id: 'processing', label: 'Processing' },
+  { id: 'uploaded', label: 'Uploaded' },
+  { id: 'uploading', label: 'Uploading' },
+  { id: 'failed', label: 'Failed' },
+];
+
+const STATUS_CONFIG = {
+  uploading: {
+    label: 'Uploading',
+    pill: 'border-amber-400/40 bg-amber-500/20 text-amber-200',
+    placeholderText: 'Uploading to S3...',
+    icon: UploadCloud,
+    spin: false,
   },
   uploaded: {
-    label: 'uploaded',
-    badge: 'border-cyan-400/35 bg-cyan-500/15 text-cyan-300',
-    icon: CheckCircle2,
+    label: 'Uploaded',
+    pill: 'border-cyan-400/40 bg-cyan-500/20 text-cyan-200',
+    placeholderText: 'Uploaded • Waiting for worker',
+    icon: Clock,
+    spin: false,
   },
-  uploading: {
-    label: 'uploading',
-    badge: 'border-amber-400/35 bg-amber-500/15 text-amber-300',
+  processing: {
+    label: 'Processing',
+    pill: 'border-sky-400/40 bg-sky-500/20 text-sky-200',
+    placeholderText: 'Transcoding video...',
     icon: Loader2,
+    spin: true,
+  },
+  processed: {
+    label: 'Processed',
+    pill: 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200',
+    placeholderText: 'Thumbnail not available',
+    icon: CheckCircle2,
+    spin: false,
   },
   failed: {
-    label: 'failed',
-    badge: 'border-rose-500/35 bg-rose-500/15 text-rose-300',
+    label: 'Failed',
+    pill: 'border-rose-400/45 bg-rose-500/25 text-rose-200',
+    placeholderText: 'Processing failed',
     icon: XCircle,
+    spin: false,
   },
 };
 
+function formatDurationBadge(seconds) {
+  if (seconds == null || Number.isNaN(Number(seconds))) return '--:--';
+  const total = Math.max(0, Math.floor(Number(seconds)));
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 function formatFileSize(bytes) {
-  if (bytes == null) return '—';
+  if (bytes == null || Number.isNaN(Number(bytes))) return 'Size pending';
   if (bytes < 1024) return `${bytes} B`;
   const kb = bytes / 1024;
   if (kb < 1024) return `${kb.toFixed(1)} KB`;
   const mb = kb / 1024;
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-  return `${mb.toFixed(2)} MB`;
+  return `${mb.toFixed(1)} MB`;
 }
 
-function formatDuration(seconds) {
-  if (seconds == null) return '—';
-  const secs = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(secs / 60);
-  const rem = secs % 60;
-  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')} (${secs}s)`;
-}
-
-function formatTimestamp(isoString) {
-  if (!isoString) return 'null';
+function formatRelativeTime(isoString) {
+  if (!isoString) return 'Pending';
   const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return String(isoString);
-  return date.toLocaleString(undefined, {
-    year: 'numeric',
+  if (Number.isNaN(date.getTime())) return 'Pending';
+
+  const diffSeconds = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSeconds < 60) return 'Just now';
+  const mins = Math.floor(diffSeconds / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  return date.toLocaleDateString(undefined, {
     month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
+    day: 'numeric',
+    year: 'numeric',
   });
 }
 
-function MetadataField({ label, value, mono = true }) {
+function getFormatBadge(mimeType, originalFileName) {
+  if (mimeType && mimeType.includes('/')) {
+    return mimeType.split('/')[1].replace('x-matroska', 'MKV').replace('quicktime', 'MOV').toUpperCase().slice(0, 4);
+  }
+  if (originalFileName && originalFileName.includes('.')) {
+    return originalFileName.split('.').pop().toUpperCase().slice(0, 4);
+  }
+  return 'VID';
+}
+
+function YouTubeSkeletonCard() {
   return (
-    <div className="min-w-0 rounded-lg border border-white/[0.06] bg-[#0B0D12] px-3 py-2">
-      <dt className="font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-        {label}
-      </dt>
-      <dd
-        className={`mt-0.5 truncate text-xs text-zinc-200 ${
-          mono ? 'font-mono' : ''
-        }`}
-        title={value != null ? String(value) : 'null'}
-      >
-        {value !== undefined && value !== null && value !== '' ? String(value) : 'null'}
-      </dd>
+    <div className="animate-pulse">
+      <div className="aspect-video w-full rounded-xl bg-[#272727]" />
+      <div className="mt-3 flex gap-3">
+        <div className="h-9 w-9 shrink-0 rounded-full bg-[#272727]" />
+        <div className="flex-1 space-y-2">
+          <div className="h-4 w-11/12 rounded bg-[#272727]" />
+          <div className="h-4 w-7/12 rounded bg-[#272727]" />
+          <div className="h-3 w-1/2 rounded bg-[#212121]" />
+        </div>
+      </div>
     </div>
   );
 }
 
-function VideoRecordCard({ video }) {
-  const statusConfig = STATUS_STYLES[video.status] || {
-    label: video.status || 'unknown',
-    badge: 'border-white/15 bg-white/5 text-zinc-300',
+function YouTubeVideoCard({ video }) {
+  const [imgError, setImgError] = useState(false);
+
+  const statusKey = String(video.status || 'unknown').toLowerCase();
+  const statusInfo = STATUS_CONFIG[statusKey] || {
+    label: video.status || 'Unknown',
+    pill: 'border-white/20 bg-black/60 text-zinc-200',
+    placeholderText: 'Status unknown',
     icon: Film,
+    spin: false,
   };
-  const StatusIcon = statusConfig.icon;
-  const isSpinning = video.status === 'processing' || video.status === 'uploading';
+  const StatusIcon = statusInfo.icon;
+
+  const thumbnailSrc = video.thumbnailUrl || video.thumbnail || null;
+  const showImage = Boolean(thumbnailSrc) && !imgError;
+
+  const title = video.title?.trim() || 'Untitled Video';
+  const description = video.description?.trim() || 'No description provided.';
+  const resolutions = Array.isArray(video.resolutions) ? video.resolutions : [];
+  const isQueuedInRedis = Boolean(video.queuedInRedis);
+  const formatTag = getFormatBadge(video.mimeType, video.originalFileName);
+  const displayDate = video.processedAt || video.uploadedAt || video.createdAt;
 
   return (
-    <article className="rounded-2xl border border-white/[0.08] bg-[#12141A] p-5 transition-colors hover:border-white/[0.15]">
-      {/* Card Header: Title, Status, Resolution Pills */}
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.07] pb-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="truncate text-base font-semibold tracking-tight text-zinc-100">
-              {video.title}
-            </h2>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${statusConfig.badge}`}
-            >
-              <StatusIcon className={`h-3 w-3 ${isSpinning ? 'animate-spin' : ''}`} />
-              {statusConfig.label}
+    <article className="group flex flex-col">
+      {/* 16:9 YouTube Thumbnail Container */}
+      <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#1C1C1C] ring-1 ring-white/[0.06] transition-all duration-200 group-hover:rounded-lg group-hover:ring-white/20">
+        {showImage ? (
+          <img
+            src={thumbnailSrc}
+            alt={title}
+            loading="lazy"
+            onError={() => setImgError(true)}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div
+            className={`flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center ${
+              statusKey === 'processing' || statusKey === 'uploading'
+                ? 'bg-gradient-to-br from-[#1A1D24] via-[#15171C] to-[#121212]'
+                : statusKey === 'failed'
+                  ? 'bg-gradient-to-br from-rose-950/30 via-[#181214] to-[#121212]'
+                  : 'bg-[#181818]'
+            }`}
+          >
+            <StatusIcon
+              className={`h-8 w-8 ${
+                statusKey === 'failed'
+                  ? 'text-rose-400/80'
+                  : statusKey === 'processing'
+                    ? 'text-sky-400'
+                    : statusKey === 'uploading'
+                      ? 'text-amber-400'
+                      : 'text-[#717171]'
+              } ${statusInfo.spin ? 'animate-spin' : ''}`}
+            />
+            <span className="text-xs font-medium text-[#AAAAAA]">
+              {statusInfo.placeholderText}
             </span>
           </div>
-          {video.description ? (
-            <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">
-              {video.description}
+        )}
+
+        {/* Top-left: Video Status Badge */}
+        <div className="absolute left-2.5 top-2.5">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold backdrop-blur-md ${statusInfo.pill}`}
+          >
+            <StatusIcon
+              className={`h-3 w-3 ${statusInfo.spin ? 'animate-spin' : ''}`}
+            />
+            {statusInfo.label}
+          </span>
+        </div>
+
+        {/* Top-right: queuedInRedis Green / Grey Dot */}
+        <div
+          className="absolute right-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-md bg-black/75 px-2 py-1 backdrop-blur-sm"
+          title={`queuedInRedis: ${isQueuedInRedis ? 'true' : 'false'}`}
+        >
+          <span
+            className={`h-2.5 w-2.5 rounded-full ${
+              isQueuedInRedis
+                ? 'bg-[#22C55E] shadow-[0_0_8px_rgba(34,197,94,0.95)]'
+                : 'bg-[#71717A]'
+            }`}
+          />
+          <span className="font-mono text-[10px] font-medium text-[#E5E5E5]">
+            Redis
+          </span>
+        </div>
+
+        {/* Bottom-right: YouTube Duration Pill */}
+        <div className="absolute bottom-2 right-2 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[11px] font-semibold tracking-tight text-white tabular-nums">
+          {formatDurationBadge(video.durationSeconds)}
+        </div>
+      </div>
+
+      {/* YouTube Card Body */}
+      <div className="mt-3 flex items-start gap-3">
+        {/* Channel / Format Avatar */}
+        <div
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#272727] font-mono text-[11px] font-bold text-[#F1F1F1] ring-1 ring-white/10"
+          title={video.mimeType || 'Video file'}
+        >
+          {formatTag}
+        </div>
+
+        {/* Title, Metadata, Description + Resolutions */}
+        <div className="min-w-0 flex-1">
+          <h3
+            className="line-clamp-2 text-[15px] font-semibold leading-snug text-[#F1F1F1] transition-colors group-hover:text-white"
+            title={title}
+          >
+            {title}
+          </h3>
+
+          <p
+            className="mt-1 truncate text-xs text-[#AAAAAA]"
+            title={video.originalFileName || 'Unknown file'}
+          >
+            {video.originalFileName || 'Pending filename'} •{' '}
+            {formatFileSize(video.fileSize)} • {formatRelativeTime(displayDate)}
+          </p>
+
+          {/* Description + All Resolutions */}
+          <div className="mt-2 rounded-lg bg-[#181818] p-2.5 text-xs text-[#CCCCCC] ring-1 ring-white/[0.05]">
+            <p className="line-clamp-2 leading-relaxed text-[#BBBBBB]">
+              {description}
             </p>
-          ) : (
-            <p className="mt-1.5 text-xs italic text-zinc-600">No description provided</p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-2">
+              <span className="text-[11px] font-medium text-[#888888]">
+                Resolutions:
+              </span>
+              {resolutions.length > 0 ? (
+                resolutions.map((res) => (
+                  <span
+                    key={res}
+                    className="rounded bg-[#272727] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#F1F1F1]"
+                  >
+                    {res}
+                  </span>
+                ))
+              ) : (
+                <span className="text-[11px] italic text-[#717171]">
+                  Pending transcoding
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Failure Reason (shown when failed or failureReason exists) */}
+          {(statusKey === 'failed' || video.failureReason) && (
+            <div className="mt-2 flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs text-rose-200">
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+              <div className="min-w-0">
+                <span className="font-semibold text-rose-300">
+                  Failure reason:{' '}
+                </span>
+                <span className="break-words">
+                  {video.failureReason || 'No failure reason recorded.'}
+                </span>
+              </div>
+            </div>
           )}
         </div>
-
-        {/* Summary Pills */}
-        <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-zinc-300 tabular-nums">
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#181B23] px-2.5 py-1">
-            <Clock className="h-3.5 w-3.5 text-sky-400" />
-            {formatDuration(video.durationSeconds)}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#181B23] px-2.5 py-1">
-            <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
-            {formatFileSize(video.fileSize)}
-          </span>
-        </div>
       </div>
-
-      {/* Resolutions Ladder */}
-      <div className="mt-3.5 flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[11px] uppercase tracking-wider text-zinc-500">
-          Resolutions:
-        </span>
-        {Array.isArray(video.resolutions) && video.resolutions.length > 0 ? (
-          video.resolutions.map((res) => (
-            <span
-              key={res}
-              className="rounded-md border border-sky-400/25 bg-sky-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-sky-300"
-            >
-              {res}
-            </span>
-          ))
-        ) : (
-          <span className="font-mono text-xs text-zinc-500">None yet</span>
-        )}
-      </div>
-
-      {/* Failure Reason (if any) */}
-      {video.failureReason && (
-        <div className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-          <span className="font-mono">{video.failureReason}</span>
-        </div>
-      )}
-
-      {/* Complete MongoDB Document Fields */}
-      <dl className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-        <MetadataField label="_id" value={video._id} />
-        <MetadataField label="videoId" value={video.videoId} />
-        <MetadataField label="originalFileName" value={video.originalFileName} />
-        <MetadataField label="mimeType" value={video.mimeType} />
-        <MetadataField
-          label="fileSize (bytes)"
-          value={
-            video.fileSize != null
-              ? `${video.fileSize.toLocaleString()} (${formatFileSize(video.fileSize)})`
-              : 'null'
-          }
-        />
-        <MetadataField label="s3Bucket" value={video.s3Bucket} />
-        <MetadataField label="s3Key" value={video.s3Key} />
-        <MetadataField label="masterPlaylistKey" value={video.masterPlaylistKey} />
-        <MetadataField label="queuedInRedis" value={String(Boolean(video.queuedInRedis))} />
-        <MetadataField label="workerTaskId" value={video.workerTaskId} />
-        <MetadataField label="uploadedAt" value={formatTimestamp(video.uploadedAt)} />
-        <MetadataField
-          label="processingStartedAt"
-          value={formatTimestamp(video.processingStartedAt)}
-        />
-        <MetadataField label="processedAt" value={formatTimestamp(video.processedAt)} />
-        <MetadataField label="createdAt" value={formatTimestamp(video.createdAt)} />
-        <MetadataField label="updatedAt" value={formatTimestamp(video.updatedAt)} />
-      </dl>
     </article>
   );
 }
 
 export default function StreamLibrary({
-  videos,
+  videos = [],
   pagination,
   isLoading,
   error,
+  searchQuery = '',
   onPageChange,
   onRefresh,
 }) {
-  const page = pagination?.page || 1;
-  const limit = pagination?.limit || 20;
-  const total = pagination?.total ?? videos.length;
-  const totalPages = pagination?.totalPages || 1;
-  const startItem = total === 0 ? 0 : (page - 1) * limit + 1;
-  const endItem = Math.min(total, (page - 1) * limit + videos.length);
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  const statusCounts = useMemo(() => {
+    const counts = {
+      all: videos.length,
+      processed: 0,
+      processing: 0,
+      uploaded: 0,
+      uploading: 0,
+      failed: 0,
+    };
+    for (const v of videos) {
+      const key = String(v.status || '').toLowerCase();
+      if (key in counts) {
+        counts[key] += 1;
+      }
+    }
+    return counts;
+  }, [videos]);
+
+  const filteredVideos = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return videos.filter((video) => {
+      const matchesStatus =
+        statusFilter === 'all' ||
+        String(video.status || '').toLowerCase() === statusFilter;
+      if (!matchesStatus) return false;
+      if (!q) return true;
+
+      return (
+        (video.title || '').toLowerCase().includes(q) ||
+        (video.description || '').toLowerCase().includes(q) ||
+        (video.videoId || '').toLowerCase().includes(q) ||
+        (video.originalFileName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [videos, statusFilter, searchQuery]);
+
+  const currentPage = pagination?.page ?? 1;
+  const totalPages = pagination?.totalPages ?? 1;
+  const totalVideos = pagination?.total ?? videos.length;
 
   return (
     <section className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100 sm:text-2xl">
-            Stream Database Records
-          </h1>
-          <p className="mt-1 text-sm text-zinc-400">
-            Live paginated records fetched from MongoDB ({limit} videos per page).
-          </p>
+      {/* YouTube-style Filter Chips Bar + Refresh */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Filter videos by status"
+          className="flex flex-1 items-center gap-2 overflow-x-auto pb-1"
+        >
+          {STATUS_FILTERS.map((filter) => {
+            const isActive = statusFilter === filter.id;
+            const count = statusCounts[filter.id] ?? 0;
+            return (
+              <button
+                key={filter.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setStatusFilter(filter.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'bg-[#F1F1F1] text-[#0F0F0F]'
+                    : 'bg-[#272727] text-[#F1F1F1] hover:bg-[#3F3F3F]'
+                }`}
+              >
+                <span>{filter.label}</span>
+                <span
+                  className={`font-mono text-xs tabular-nums ${
+                    isActive ? 'text-[#555555]' : 'text-[#AAAAAA]'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#12141A] px-3.5 py-1.5 font-mono text-xs text-zinc-300 tabular-nums">
-            <Database className="h-3.5 w-3.5 text-sky-400" />
-            {total} {total === 1 ? 'record' : 'records'}
-          </span>
-
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={isLoading}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-[#12141A] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/[0.2] hover:bg-[#181B23] disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={isLoading}
+          className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#272727] px-3.5 py-1.5 text-xs font-medium text-[#F1F1F1] transition-colors hover:bg-[#3F3F3F] disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+          <span>Refresh</span>
+        </button>
       </div>
 
-      {/* Loading State */}
-      {isLoading && (
-        <div
-          role="status"
-          aria-busy="true"
-          className="space-y-4"
-        >
-          {Array.from({ length: 3 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="h-44 animate-pulse rounded-2xl border border-white/[0.06] bg-[#12141A]"
+      {/* Error State */}
+      {error && (
+        <div className="flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <div>
+            <p className="font-medium text-rose-100">
+              Could not load videos from MongoDB
+            </p>
+            <p className="mt-0.5 text-xs text-rose-300/90">{error}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Loading Skeleton Grid */}
+      {isLoading && videos.length === 0 ? (
+        <div className="grid grid-cols-1 gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {Array.from({ length: 8 }).map((_, idx) => (
+            <YouTubeSkeletonCard key={idx} />
+          ))}
+        </div>
+      ) : filteredVideos.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#181818] px-6 py-16 text-center">
+          <Film className="h-10 w-10 text-[#717171]" />
+          <h2 className="mt-3 text-base font-semibold text-[#F1F1F1]">
+            No videos found
+          </h2>
+          <p className="mt-1 max-w-sm text-sm text-[#AAAAAA]">
+            {videos.length === 0
+              ? 'No video records exist in MongoDB yet. Click Create to upload your first video.'
+              : 'No videos match the selected status filter or search query.'}
+          </p>
+        </div>
+      ) : (
+        /* YouTube-style Responsive Video Grid */
+        <div className="grid grid-cols-1 gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {filteredVideos.map((video) => (
+            <YouTubeVideoCard
+              key={video._id || video.videoId}
+              video={video}
             />
           ))}
         </div>
       )}
 
-      {/* Error State */}
-      {!isLoading && error && (
-        <div
-          role="alert"
-          className="flex flex-col items-center justify-center rounded-2xl border border-rose-500/30 bg-[#140D10] px-6 py-12 text-center"
-        >
-          <Server className="h-10 w-10 text-rose-400" />
-          <h2 className="mt-3 text-base font-semibold text-zinc-100">
-            Failed to load videos from MongoDB
-          </h2>
-          <p className="mt-1 max-w-md text-xs text-rose-200/80">{error}</p>
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="mt-5 inline-flex items-center gap-2 rounded-xl border border-white/[0.12] bg-[#181B23] px-4 py-2 text-xs font-medium text-zinc-100 hover:bg-[#202430]"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            <span>Retry</span>
-          </button>
-        </div>
-      )}
-
-      {/* Empty State */}
-      {!isLoading && !error && videos.length === 0 && (
-        <div
-          role="status"
-          className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.08] bg-[#12141A] py-16 text-center"
-        >
-          <Film className="h-10 w-10 text-zinc-600" />
-          <h2 className="mt-3 text-base font-medium text-zinc-200">
-            No videos found in database
-          </h2>
-          <p className="mt-1 text-xs text-zinc-400">
-            Switch to Upload Studio to upload videos to S3 and MongoDB.
-          </p>
-        </div>
-      )}
-
-      {/* Video Records List */}
-      {!isLoading && !error && videos.length > 0 && (
-        <>
-          <div className="space-y-4">
-            {videos.map((video) => (
-              <VideoRecordCard key={video.videoId || video._id} video={video} />
-            ))}
+      {/* Pagination Footer */}
+      {totalPages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.08] pt-4 text-sm text-[#AAAAAA]">
+          <span className="font-mono text-xs tabular-nums">
+            Page {currentPage} of {totalPages} • {totalVideos} total videos
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={!pagination?.hasPrevPage || isLoading}
+              onClick={() => onPageChange?.(currentPage - 1)}
+              className="inline-flex items-center gap-1 rounded-full bg-[#272727] px-3.5 py-1.5 text-xs font-medium text-[#F1F1F1] transition-colors hover:bg-[#3F3F3F] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={!pagination?.hasNextPage || isLoading}
+              onClick={() => onPageChange?.(currentPage + 1)}
+              className="inline-flex items-center gap-1 rounded-full bg-[#272727] px-3.5 py-1.5 text-xs font-medium text-[#F1F1F1] transition-colors hover:bg-[#3F3F3F] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
           </div>
-
-          {/* Pagination Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#12141A] px-5 py-3.5">
-            <p className="font-mono text-xs text-zinc-400 tabular-nums">
-              Showing <span className="text-zinc-200">{startItem}</span>–
-              <span className="text-zinc-200">{endItem}</span> of{' '}
-              <span className="text-zinc-200">{total}</span> videos
-            </p>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={!pagination?.hasPrevPage}
-                onClick={() => onPageChange(page - 1)}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B23] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/[0.2] hover:bg-[#202430] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                <span>Previous</span>
-              </button>
-
-              <span className="px-2 font-mono text-xs text-zinc-300 tabular-nums">
-                Page {page} of {totalPages}
-              </span>
-
-              <button
-                type="button"
-                disabled={!pagination?.hasNextPage}
-                onClick={() => onPageChange(page + 1)}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#181B23] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/[0.2] hover:bg-[#202430] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <span>Next</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </>
+        </div>
       )}
     </section>
   );

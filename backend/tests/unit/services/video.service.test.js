@@ -50,7 +50,7 @@ describe('video.service', () => {
 
         const res = batchRes.uploads[0];
         expect(res.uploadUrl).toBe('https://s3.example.com/signed-url');
-        expect(res.video.s3Key).toBe(`raw-videos/${videoId}.mp4`);
+        expect(res.video.s3Key).toBeUndefined();
         expect(res.video.originalFileName).toBe('payload.html');
         expect(res.video.status).toBe(CONSTANTS.VIDEO.STATUS.UPLOADING);
 
@@ -88,7 +88,7 @@ describe('video.service', () => {
 
         const res = batchRes.uploads[0];
         expect(isSafeVideoId(res.video.videoId)).toBe(true);
-        expect(res.video.s3Key).toBe(`raw-videos/${res.video.videoId}.mp4`);
+        expect(res.video.s3Key).toBeUndefined();
     });
 
     it('rejects duplicate videoId in batch with 409', async () => {
@@ -168,8 +168,8 @@ describe('video.service', () => {
 
         expect(res.count).toBe(2);
         expect(res.uploads).toHaveLength(2);
-        expect(res.uploads[0].video.s3Key).toMatch(/^raw-videos\/.+\.mp4$/);
-        expect(res.uploads[1].video.s3Key).toMatch(/^raw-videos\/.+\.webm$/);
+        expect(res.uploads[0].video.s3Key).toBeUndefined();
+        expect(res.uploads[1].video.s3Key).toBeUndefined();
     });
 
     it('rejects batch upload exceeding 10 videos or 500 MB per video', async () => {
@@ -228,9 +228,9 @@ describe('video.service', () => {
         expect(mockLimit).toHaveBeenCalledWith(20);
         expect(result.videos).toHaveLength(1);
         expect(result.videos[0]._id).toBe('6b23bf2ee7feb638a34301d0');
-        expect(result.videos[0].s3Bucket).toBe('video-transcoder-raw-uploads');
+        expect(result.videos[0].s3Bucket).toBeUndefined();
         expect(result.videos[0].queuedInRedis).toBe(true);
-        expect(result.videos[0].workerTaskId).toBe('worker-1');
+        expect(result.videos[0].workerTaskId).toBeUndefined();
         expect(result.pagination).toEqual({
             page: 1,
             limit: 20,
@@ -239,5 +239,63 @@ describe('video.service', () => {
             hasNextPage: true,
             hasPrevPage: false
         });
+    });
+
+    it('builds CloudFront thumbnailUrl and streamUrl when CLOUDFRONT_URL and keys exist', async () => {
+        const previousCloudFrontUrl = process.env.CLOUDFRONT_URL;
+        process.env.CLOUDFRONT_URL = 'https://d111111abcdef8.cloudfront.net/';
+
+        try {
+            const mockLean = vi.fn().mockResolvedValue([
+                {
+                    _id: '6b23bf2ee7feb638a34301d1',
+                    videoId: generateVideoId(),
+                    title: 'CloudFront Video',
+                    description: '',
+                    originalFileName: 'cf.mp4',
+                    mimeType: 'video/mp4',
+                    fileSize: 4096,
+                    s3Key: 'raw-videos/cf.mp4',
+                    status: CONSTANTS.VIDEO.STATUS.PROCESSED,
+                    thumbnailKey: '/processed/cf/thumb.jpg',
+                    masterPlaylistKey: 'processed/cf/master.m3u8'
+                },
+                {
+                    _id: '6b23bf2ee7feb638a34301d2',
+                    videoId: generateVideoId(),
+                    title: 'Processing Video',
+                    description: '',
+                    originalFileName: 'proc.mp4',
+                    mimeType: 'video/mp4',
+                    fileSize: 4096,
+                    s3Key: 'raw-videos/proc.mp4',
+                    status: CONSTANTS.VIDEO.STATUS.PROCESSING,
+                    thumbnailKey: null,
+                    masterPlaylistKey: null
+                }
+            ]);
+            const mockLimit = vi.fn().mockReturnValue({ lean: mockLean });
+            const mockSkip = vi.fn().mockReturnValue({ limit: mockLimit });
+            const mockSort = vi.fn().mockReturnValue({ skip: mockSkip });
+            VideoModel.find.mockReturnValue({ sort: mockSort });
+            VideoModel.countDocuments.mockResolvedValue(2);
+
+            const result = await videoService.listVideos({ page: 1, limit: 20 });
+
+            expect(result.videos[0].thumbnailUrl).toBe(
+                'https://d111111abcdef8.cloudfront.net/cf/thumb.jpg'
+            );
+            expect(result.videos[0].streamUrl).toBe(
+                'https://d111111abcdef8.cloudfront.net/cf/master.m3u8'
+            );
+            expect(result.videos[1].thumbnailUrl).toBeNull();
+            expect(result.videos[1].streamUrl).toBeNull();
+        } finally {
+            if (previousCloudFrontUrl === undefined) {
+                delete process.env.CLOUDFRONT_URL;
+            } else {
+                process.env.CLOUDFRONT_URL = previousCloudFrontUrl;
+            }
+        }
     });
 });

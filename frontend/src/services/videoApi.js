@@ -16,12 +16,12 @@ async function parseJsonResponse(res) {
   return data?.payload;
 }
 
-export async function fetchVideos({ page = 1, limit = 20 } = {}) {
+export async function fetchVideos({ page = 1, limit = 20, signal } = {}) {
   const params = new URLSearchParams({
     page: String(page),
     limit: String(limit),
   });
-  const res = await fetch(`${API_BASE_URL}/videos?${params.toString()}`);
+  const res = await fetch(`${API_BASE_URL}/videos?${params.toString()}`, { signal });
   return parseJsonResponse(res);
 }
 

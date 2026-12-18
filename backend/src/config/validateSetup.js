@@ -11,7 +11,8 @@ const REQUIRED_KEYS = [
 const OPTIONAL_KEYS = [
     { key: 'NODE_ENV', default: 'development' },
     { key: 'PORT', default: '3000' },
-    { key: 'CLIENT_URL_DEV', default: 'http://localhost:5173' }
+    { key: 'CLIENT_URL_DEV', default: 'http://localhost:5173' },
+    { key: 'CLOUDFRONT_URL', default: '' }
 ];
 
 export function validateSetup() {

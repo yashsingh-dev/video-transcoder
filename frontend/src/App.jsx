@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Navbar from './components/Navbar';
 import StreamLibrary from './components/StreamLibrary';
@@ -8,8 +8,9 @@ import { fetchVideos } from './services/videoApi';
 const PAGE_LIMIT = 20;
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('upload');
+  const [activeTab, setActiveTab] = useState('stream');
   const [uploadPhase, setUploadPhase] = useState('idle');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [videos, setVideos] = useState([]);
   const [pagination, setPagination] = useState({
@@ -20,7 +21,7 @@ export default function App() {
     hasNextPage: false,
     hasPrevPage: false,
   });
-  const [isLoadingVideos, setIsLoadingVideos] = useState(false);
+  const [isLoadingVideos, setIsLoadingVideos] = useState(true);
   const [videosError, setVideosError] = useState('');
 
   const loadVideos = useCallback(async (targetPage = 1) => {
@@ -39,6 +40,32 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+
+    fetchVideos({ page: 1, limit: PAGE_LIMIT, signal: controller.signal })
+      .then((data) => {
+        setVideos(data?.videos || []);
+        if (data?.pagination) {
+          setPagination(data.pagination);
+        }
+        setVideosError('');
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError') return;
+        setVideosError(err?.message || 'Unable to fetch videos from the server.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingVideos(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, []);
+
   const handleTabChange = (nextTab) => {
     setActiveTab(nextTab);
     if (nextTab === 'stream') {
@@ -47,14 +74,16 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0A0B0E] text-zinc-100">
+    <div className="min-h-screen bg-[#0F0F0F] text-[#F1F1F1]">
       <Navbar
         activeTab={activeTab}
         onTabChange={handleTabChange}
-        videoCount={activeTab === 'stream' ? pagination.total : undefined}
+        videoCount={pagination.total}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
       />
 
-      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
         <AnimatePresence mode="wait">
           {activeTab === 'upload' ? (
             <motion.div
@@ -83,6 +112,7 @@ export default function App() {
                 pagination={pagination}
                 isLoading={isLoadingVideos}
                 error={videosError}
+                searchQuery={searchQuery}
                 onPageChange={(nextPage) => loadVideos(nextPage)}
                 onRefresh={() => loadVideos(pagination.page)}
               />

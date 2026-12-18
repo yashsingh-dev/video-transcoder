@@ -15,6 +15,25 @@ function sanitizeOriginalFileName(fileName) {
     return base.slice(0, 255) || 'video';
 }
 
+function buildCloudFrontUrl(s3Key) {
+    const rawDomain = process.env.CLOUDFRONT_URL?.trim();
+    if (!rawDomain || !s3Key) {
+        return null;
+    }
+
+    const baseUrl = /^https?:\/\//i.test(rawDomain)
+        ? rawDomain.replace(/\/+$/, '')
+        : `https://${rawDomain.replace(/\/+$/, '')}`;
+    const cleanKey = String(s3Key)
+        .replace(/^\/+/, '')
+        .replace(/^processed\//i, '');
+    if (!cleanKey) {
+        return null;
+    }
+
+    return `${baseUrl}/${cleanKey}`;
+}
+
 function serializeVideo(doc) {
     return {
         _id: doc._id ? String(doc._id) : undefined,
@@ -24,21 +43,16 @@ function serializeVideo(doc) {
         originalFileName: doc.originalFileName,
         mimeType: doc.mimeType,
         fileSize: doc.fileSize,
-        s3Bucket: doc.s3Bucket ?? null,
-        s3Key: doc.s3Key,
         queuedInRedis: Boolean(doc.queuedInRedis),
-        workerTaskId: doc.workerTaskId ?? null,
         status: doc.status,
         failureReason: doc.failureReason ?? null,
-        masterPlaylistKey: doc.masterPlaylistKey ?? null,
-        thumbnailKey: doc.thumbnailKey ?? null,
+        streamUrl: buildCloudFrontUrl(doc.masterPlaylistKey),
+        thumbnailUrl: buildCloudFrontUrl(doc.thumbnailKey),
         resolutions: doc.resolutions ?? [],
         durationSeconds: doc.durationSeconds ?? null,
         uploadedAt: doc.uploadedAt ?? null,
-        processingStartedAt: doc.processingStartedAt ?? null,
         processedAt: doc.processedAt ?? null,
-        createdAt: doc.createdAt,
-        updatedAt: doc.updatedAt
+        createdAt: doc.createdAt
     };
 }
 
