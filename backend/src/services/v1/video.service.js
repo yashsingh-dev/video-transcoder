@@ -49,6 +49,17 @@ function serializeVideo(doc) {
     };
 }
 
+function serializeVideoDetail(doc) {
+    return {
+        ...serializeVideo(doc),
+        description: doc.description ?? '',
+        resolutions: doc.resolutions ?? [],
+        streamUrl: buildCloudFrontUrl(doc.masterPlaylistKey),
+        uploadedAt: doc.uploadedAt ?? null,
+        processedAt: doc.processedAt ?? null
+    };
+}
+
 export async function createBatchPresignedUploads(videos) {
     if (!Array.isArray(videos) || videos.length === 0) {
         throw new ApiError(400, 'At least 1 video is required for batch upload.');
@@ -242,7 +253,7 @@ export async function getVideoById(videoId) {
     if (!video) {
         throw new ApiError(404, 'Video not found.');
     }
-    return serializeVideo(video);
+    return serializeVideoDetail(video);
 }
 
 export async function getBatchVideoStatuses(videoIds) {

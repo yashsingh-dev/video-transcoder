@@ -127,7 +127,7 @@ function YouTubeSkeletonCard() {
   );
 }
 
-function YouTubeVideoCard({ video, liveProgress }) {
+function YouTubeVideoCard({ video, liveProgress, onSelect }) {
   const [imgError, setImgError] = useState(false);
 
   const effectiveStatus = liveProgress?.status || video.status || 'unknown';
@@ -153,7 +153,18 @@ function YouTubeVideoCard({ video, liveProgress }) {
       : null;
 
   return (
-    <article className="group flex flex-col">
+    <article
+      onClick={() => onSelect?.(video)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect?.(video);
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      className="group flex cursor-pointer flex-col rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+    >
       {/* 16:9 YouTube Thumbnail Container (Clean: duration only) */}
       <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#1C1C1C] ring-1 ring-white/[0.06] transition-all duration-200 group-hover:rounded-lg group-hover:ring-white/20">
         {showImage ? (
@@ -279,6 +290,7 @@ export default function StreamLibrary({
   error,
   onPageChange,
   onRefresh,
+  onSelectVideo,
 }) {
 
   const statusCounts = useMemo(() => {
@@ -397,6 +409,7 @@ export default function StreamLibrary({
               key={video._id || video.videoId}
               video={video}
               liveProgress={progressByVideoId[video.videoId]}
+              onSelect={onSelectVideo}
             />
           ))}
         </div>

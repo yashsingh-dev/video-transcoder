@@ -3,12 +3,30 @@ import { AnimatePresence, motion } from 'framer-motion';
 import Navbar from './components/Navbar';
 import StreamLibrary from './components/StreamLibrary';
 import UploadStudio from './components/UploadStudio';
+import VideoWatchPage from './components/VideoWatchPage';
 import { fetchBatchVideoStatuses, fetchVideos } from './services/videoApi';
 
 const PAGE_LIMIT = 20;
 
+function parseRoute(pathname) {
+  const playMatch = pathname.match(/^\/play\/([^/]+)\/?$/);
+  if (playMatch) {
+    return {
+      tab: 'play',
+      videoId: decodeURIComponent(playMatch[1]),
+    };
+  }
+  if (pathname === '/upload' || pathname === '/upload/') {
+    return { tab: 'upload', videoId: null };
+  }
+  return { tab: 'stream', videoId: null };
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('stream');
+  const initialRoute = parseRoute(window.location.pathname);
+  const [activeTab, setActiveTab] = useState(initialRoute.tab);
+  const [selectedVideoId, setSelectedVideoId] = useState(initialRoute.videoId);
+  const [selectedVideoPreview, setSelectedVideoPreview] = useState(null);
   const [uploadPhase, setUploadPhase] = useState('idle');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -169,12 +187,37 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const handlePopState = () => {
+      const next = parseRoute(window.location.pathname);
+      setActiveTab(next.tab);
+      setSelectedVideoId(next.videoId);
+      setSelectedVideoPreview(null);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
+
+  const navigateTo = useCallback((path, previewVideo = null) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    const next = parseRoute(path);
+    setActiveTab(next.tab);
+    setSelectedVideoId(next.videoId);
+    setSelectedVideoPreview(previewVideo);
+  }, []);
+
   const handleSearchChange = (nextSearch) => {
     setSearchQuery(nextSearch);
     if (searchDebounceRef.current) {
       clearTimeout(searchDebounceRef.current);
     }
     searchDebounceRef.current = setTimeout(() => {
+      navigateTo('/');
       loadVideos(1, statusFilter, nextSearch);
     }, 500);
   };
@@ -185,10 +228,18 @@ export default function App() {
   };
 
   const handleTabChange = (nextTab) => {
-    setActiveTab(nextTab);
-    if (nextTab === 'stream') {
-      loadVideos(1, statusFilter, searchQuery);
+    if (nextTab === 'upload') {
+      navigateTo('/upload');
+      return;
     }
+    navigateTo('/');
+    loadVideos(1, statusFilter, searchQuery);
+  };
+
+  const handleSelectVideo = (video) => {
+    if (!video?.videoId) return;
+    navigateTo(`/play/${encodeURIComponent(video.videoId)}`, video);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -217,6 +268,27 @@ export default function App() {
                 onPhaseChange={setUploadPhase}
               />
             </motion.div>
+          ) : activeTab === 'play' && selectedVideoId ? (
+            <motion.div
+              key={`play-${selectedVideoId}`}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+            >
+              <VideoWatchPage
+                key={selectedVideoId}
+                videoId={selectedVideoId}
+                initialVideo={
+                  selectedVideoPreview ||
+                  videos.find((v) => v.videoId === selectedVideoId) ||
+                  null
+                }
+                relatedVideos={videos}
+                onBack={() => handleTabChange('stream')}
+                onSelectVideo={handleSelectVideo}
+              />
+            </motion.div>
           ) : (
             <motion.div
               key="stream-view"
@@ -236,6 +308,7 @@ export default function App() {
                 error={videosError}
                 onPageChange={(nextPage) => loadVideos(nextPage, statusFilter, searchQuery)}
                 onRefresh={() => loadVideos(pagination.page, statusFilter, searchQuery)}
+                onSelectVideo={handleSelectVideo}
               />
             </motion.div>
           )}

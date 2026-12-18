@@ -32,6 +32,14 @@ export async function fetchVideos({ page = 1, limit = 20, status, search, signal
   return parseJsonResponse(res);
 }
 
+export async function fetchVideoById(videoId, { signal } = {}) {
+  const res = await fetch(
+    `${API_BASE_URL}/videos/${encodeURIComponent(videoId)}`,
+    { signal }
+  );
+  return parseJsonResponse(res);
+}
+
 export async function fetchBatchVideoStatuses(videoIds, { signal } = {}) {
   const res = await fetch(`${API_BASE_URL}/videos/status/batch`, {
     method: 'POST',
