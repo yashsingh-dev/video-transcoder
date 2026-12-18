@@ -6,9 +6,9 @@ import { Readable } from 'node:stream';
 
 const SAMPLE_DIR = process.env.SAMPLE_DIR || '/Users/apple/Pictures/sample videos';
 const API_BASE_URL = process.env.API_URL || 'http://localhost:3000/api/v1';
-const USER_COUNT = Number(process.env.LOAD_USERS || 10);
-const MIN_VIDEOS_PER_USER = Number(process.env.MIN_VIDEOS_PER_USER || 7);
-const MAX_VIDEOS_PER_USER = Number(process.env.MAX_VIDEOS_PER_USER || 10);
+const USER_COUNT = Number(process.env.LOAD_USERS || 3);
+const MIN_VIDEOS_PER_USER = Number(process.env.MIN_VIDEOS_PER_USER || 5);
+const MAX_VIDEOS_PER_USER = Number(process.env.MAX_VIDEOS_PER_USER || 7);
 const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024; // 100 MB cap
 
 const EXT_TO_MIME = {
