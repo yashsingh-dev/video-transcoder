@@ -2,6 +2,7 @@ import express from 'express';
 import videoController from '../../../controllers/v1/video.controller.js';
 import validate from '../../../middlewares/validate.middleware.js';
 import {
+    batchVideoStatusSchema,
     existingVideoIdParamSchema,
     failUploadSchema,
     listVideosQuerySchema,
@@ -11,7 +12,11 @@ import {
 const router = express.Router();
 
 router.get('/', validate(listVideosQuerySchema, 'query'), videoController.listVideos);
-router.get('/:videoId/status', validate(existingVideoIdParamSchema, 'params'), videoController.getVideoStatus);
+router.post(
+    '/status/batch',
+    validate(batchVideoStatusSchema, 'body'),
+    videoController.getBatchVideoStatuses
+);
 router.get('/:videoId', validate(existingVideoIdParamSchema, 'params'), videoController.getVideoById);
 
 router.post(

@@ -25,11 +25,13 @@ export async function fetchVideos({ page = 1, limit = 20, signal } = {}) {
   return parseJsonResponse(res);
 }
 
-export async function fetchVideoStatus(videoId, { signal } = {}) {
-  const res = await fetch(
-    `${API_BASE_URL}/videos/${encodeURIComponent(videoId)}/status`,
-    { signal }
-  );
+export async function fetchBatchVideoStatuses(videoIds, { signal } = {}) {
+  const res = await fetch(`${API_BASE_URL}/videos/status/batch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoIds }),
+    signal,
+  });
   return parseJsonResponse(res);
 }
 

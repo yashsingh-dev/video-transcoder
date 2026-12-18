@@ -29,9 +29,9 @@ const getVideoById = asyncHandler(async (req, res) => {
     return response(res, 200, 'Video fetched successfully.', { video });
 });
 
-const getVideoStatus = asyncHandler(async (req, res) => {
-    const progress = await videoService.getVideoStatus(req.params.videoId);
-    return response(res, 200, 'Video status fetched successfully.', progress);
+const getBatchVideoStatuses = asyncHandler(async (req, res) => {
+    const result = await videoService.getBatchVideoStatuses(req.body.videoIds);
+    return response(res, 200, 'Batch video statuses fetched successfully.', result);
 });
 
 export default {
@@ -39,5 +39,5 @@ export default {
     failUpload,
     listVideos,
     getVideoById,
-    getVideoStatus
+    getBatchVideoStatuses
 };

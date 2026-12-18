@@ -88,3 +88,10 @@ export const listVideosQuerySchema = z.object({
         .max(50, 'Limit cannot exceed 50.')
         .default(20)
 });
+
+export const batchVideoStatusSchema = z.object({
+    videoIds: z
+        .array(safeVideoIdSchema)
+        .min(1, 'At least 1 videoId is required.')
+        .max(50, 'Cannot query more than 50 videos at one time.')
+});

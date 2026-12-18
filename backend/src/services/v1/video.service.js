@@ -214,43 +214,59 @@ export async function getVideoById(videoId) {
     return serializeVideo(video);
 }
 
-export async function getVideoStatus(videoId) {
+export async function getBatchVideoStatuses(videoIds) {
+    const uniqueIds = [...new Set(videoIds)];
+    const statusMap = new Map();
+
     const redis = getRedisClient();
-    if (redis) {
+    if (redis && uniqueIds.length > 0) {
         try {
-            const rawProgress = await redis.get(`video:progress:${videoId}`);
-            if (rawProgress) {
-                const parsed = JSON.parse(rawProgress);
-                return {
-                    videoId,
-                    status: parsed.status,
-                    percent: parsed.percent ?? 0,
-                    updatedAt: parsed.updatedAt ?? null
-                };
-            }
+            const keys = uniqueIds.map((id) => `video:progress:${id}`);
+            const rawValues = await redis.mget(...keys);
+            rawValues.forEach((raw, idx) => {
+                if (!raw) return;
+                try {
+                    const parsed = JSON.parse(raw);
+                    const videoId = uniqueIds[idx];
+                    statusMap.set(videoId, {
+                        videoId,
+                        status: parsed.status,
+                        percent: parsed.percent ?? 0,
+                        updatedAt: parsed.updatedAt ?? null
+                    });
+                } catch {
+                    // Ignore malformed Redis entry and fall back to MongoDB
+                }
+            });
         } catch {
             // Fall back to MongoDB if Redis is unavailable
         }
     }
 
-    const video = await VideoModel.findOne({ videoId })
-        .select('videoId status failureReason masterPlaylistKey resolutions durationSeconds updatedAt')
-        .lean();
+    const missingIds = uniqueIds.filter((id) => !statusMap.has(id));
+    if (missingIds.length > 0) {
+        const docs = await VideoModel.find({ videoId: { $in: missingIds } })
+            .select('videoId status failureReason masterPlaylistKey resolutions durationSeconds updatedAt')
+            .lean();
 
-    if (!video) {
-        throw new ApiError(404, 'Video not found.');
+        for (const video of docs) {
+            statusMap.set(video.videoId, {
+                videoId: video.videoId,
+                status: video.status,
+                percent: video.status === STATUS.PROCESSED ? 100 : 0,
+                resolutions: video.resolutions ?? [],
+                durationSeconds: video.durationSeconds ?? null,
+                failureReason: video.failureReason ?? null,
+                updatedAt: video.updatedAt
+            });
+        }
     }
 
-    return {
-        videoId: video.videoId,
-        status: video.status,
-        percent: video.status === STATUS.PROCESSED ? 100 : 0,
-        resolutions: video.resolutions ?? [],
-        masterPlaylistKey: video.masterPlaylistKey ?? null,
-        durationSeconds: video.durationSeconds ?? null,
-        failureReason: video.failureReason ?? null,
-        updatedAt: video.updatedAt
-    };
+    const statuses = uniqueIds
+        .map((id) => statusMap.get(id))
+        .filter(Boolean);
+
+    return { statuses };
 }
 
 export default {
@@ -258,5 +274,5 @@ export default {
     failUpload,
     listVideos,
     getVideoById,
-    getVideoStatus
+    getBatchVideoStatuses
 };

@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import Navbar from './components/Navbar';
 import StreamLibrary from './components/StreamLibrary';
 import UploadStudio from './components/UploadStudio';
-import { fetchVideos, fetchVideoStatus } from './services/videoApi';
+import { fetchBatchVideoStatuses, fetchVideos } from './services/videoApi';
 
 const PAGE_LIMIT = 20;
 
@@ -91,36 +91,39 @@ export default function App() {
       const controller = new AbortController();
       activeController = controller;
 
-      const results = await Promise.allSettled(
-        ids.map((videoId) =>
-          fetchVideoStatus(videoId, { signal: controller.signal })
-        )
-      );
+      try {
+        const data = await fetchBatchVideoStatuses(ids, {
+          signal: controller.signal,
+        });
 
-      if (controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
 
-      let shouldRefreshList = false;
-      const nextUpdates = {};
+        let shouldRefreshList = false;
+        const nextUpdates = {};
 
-      for (const result of results) {
-        if (result.status !== 'fulfilled' || !result.value?.videoId) continue;
-        const item = result.value;
-        nextUpdates[item.videoId] = {
-          status: item.status,
-          percent: item.percent ?? 0,
-          updatedAt: item.updatedAt ?? null,
-        };
-        if (item.status === 'processed' || item.status === 'failed') {
-          shouldRefreshList = true;
+        for (const item of data?.statuses || []) {
+          if (!item?.videoId) continue;
+          nextUpdates[item.videoId] = {
+            status: item.status,
+            percent: item.percent ?? 0,
+            updatedAt: item.updatedAt ?? null,
+          };
+          if (item.status === 'processed' || item.status === 'failed') {
+            shouldRefreshList = true;
+          }
         }
-      }
 
-      if (Object.keys(nextUpdates).length > 0) {
-        setProgressByVideoId((prev) => ({ ...prev, ...nextUpdates }));
-      }
+        if (Object.keys(nextUpdates).length > 0) {
+          setProgressByVideoId((prev) => ({ ...prev, ...nextUpdates }));
+        }
 
-      if (shouldRefreshList) {
-        loadVideos(pagination.page);
+        if (shouldRefreshList) {
+          loadVideos(pagination.page);
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          // Ignore transient polling errors; next 2s tick will retry
+        }
       }
     };
 
