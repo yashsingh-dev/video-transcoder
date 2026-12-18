@@ -2,6 +2,7 @@ import videoService from '../../services/v1/video.service.js';
 import asyncHandler from '../../utils/asyncHandler.utils.js';
 import response from '../../utils/response.utils.js';
 import { logger } from '../../lib/logger.js';
+import { createSignedCookiesForVideo } from '../../lib/cloudfrontSigner.js';
 
 const requestBatchPresignedUrls = asyncHandler(async (req, res) => {
     const result = await videoService.createBatchPresignedUploads(req.body.videos);
@@ -26,6 +27,32 @@ const listVideos = asyncHandler(async (req, res) => {
 
 const getVideoById = asyncHandler(async (req, res) => {
     const video = await videoService.getVideoById(req.params.videoId);
+
+    if (video.status === 'processed' && video.streamUrl) {
+        const ttlSeconds = Math.max(7200, (video.durationSeconds || 0) * 2);
+        const signed = createSignedCookiesForVideo(video.videoId, { ttlSeconds });
+
+        if (signed?.cookies) {
+            const isProd = process.env.NODE_ENV === 'production';
+            const cookieOptions = {
+                httpOnly: true,
+                secure: isProd,
+                sameSite: isProd ? 'none' : 'lax',
+                path: '/',
+                maxAge: signed.ttlSeconds * 1000
+            };
+
+            const rawDomain = process.env.COOKIE_DOMAIN?.trim();
+            if (rawDomain && !rawDomain.includes('://') && !rawDomain.includes('/')) {
+                cookieOptions.domain = rawDomain;
+            }
+
+            Object.entries(signed.cookies).forEach(([name, value]) => {
+                res.cookie(name, value, cookieOptions);
+            });
+        }
+    }
+
     return response(res, 200, 'Video fetched successfully.', { video });
 });
 

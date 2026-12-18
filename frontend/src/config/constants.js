@@ -35,7 +35,18 @@ export const VIDEO_ID_CONFIG = {
 };
 
 export const API_BASE_URL =
-  import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? '/api/v1' : 'http://localhost:3000/api/v1');
+
+export function toProxiedCdnUrl(url) {
+  if (!url || !import.meta.env.DEV) return url;
+  try {
+    const parsed = new URL(url);
+    return `/cdn${parsed.pathname}${parsed.search}`;
+  } catch {
+    return url;
+  }
+}
 
 /**
  * Resolves and validates a File object's MIME type against ALLOWED_VIDEO_FORMATS.

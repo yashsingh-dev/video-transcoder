@@ -35,7 +35,7 @@ export async function fetchVideos({ page = 1, limit = 20, status, search, signal
 export async function fetchVideoById(videoId, { signal } = {}) {
   const res = await fetch(
     `${API_BASE_URL}/videos/${encodeURIComponent(videoId)}`,
-    { signal }
+    { credentials: 'include', signal }
   );
   return parseJsonResponse(res);
 }
