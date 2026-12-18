@@ -181,20 +181,42 @@ export async function failUpload(videoId, reason) {
     return serializeVideo(updated);
 }
 
-export async function listVideos({ page = 1, limit = 20 } = {}) {
+export async function listVideos({ page = 1, limit = 20, status } = {}) {
     const safePage = Math.max(1, Number(page) || 1);
     const safeLimit = Math.min(50, Math.max(1, Number(limit) || 20));
     const skip = (safePage - 1) * safeLimit;
+    const filter = status ? { status } : {};
 
-    const [videos, total] = await Promise.all([
-        VideoModel.find().sort({ createdAt: -1 }).skip(skip).limit(safeLimit).lean(),
-        VideoModel.countDocuments()
+    const [videos, total, statusGroups] = await Promise.all([
+        VideoModel.find(filter).sort({ createdAt: -1 }).skip(skip).limit(safeLimit).lean(),
+        VideoModel.countDocuments(filter),
+        VideoModel.aggregate([
+            { $group: { _id: '$status', count: { $sum: 1 } } }
+        ])
     ]);
+
+    const statusCounts = {
+        all: 0,
+        processed: 0,
+        processing: 0,
+        uploaded: 0,
+        uploading: 0,
+        failed: 0
+    };
+
+    for (const group of statusGroups || []) {
+        const key = String(group?._id || '').toLowerCase();
+        if (key in statusCounts) {
+            statusCounts[key] = group.count;
+            statusCounts.all += group.count;
+        }
+    }
 
     const totalPages = Math.max(1, Math.ceil(total / safeLimit));
 
     return {
         videos: videos.map(serializeVideo),
+        statusCounts,
         pagination: {
             page: safePage,
             limit: safeLimit,
@@ -240,25 +262,6 @@ export async function getBatchVideoStatuses(videoIds) {
             });
         } catch {
             // Fall back to MongoDB if Redis is unavailable
-        }
-    }
-
-    const missingIds = uniqueIds.filter((id) => !statusMap.has(id));
-    if (missingIds.length > 0) {
-        const docs = await VideoModel.find({ videoId: { $in: missingIds } })
-            .select('videoId status failureReason masterPlaylistKey resolutions durationSeconds updatedAt')
-            .lean();
-
-        for (const video of docs) {
-            statusMap.set(video.videoId, {
-                videoId: video.videoId,
-                status: video.status,
-                percent: video.status === STATUS.PROCESSED ? 100 : 0,
-                resolutions: video.resolutions ?? [],
-                durationSeconds: video.durationSeconds ?? null,
-                failureReason: video.failureReason ?? null,
-                updatedAt: video.updatedAt
-            });
         }
     }
 

@@ -19,8 +19,8 @@ const failUpload = asyncHandler(async (req, res) => {
 });
 
 const listVideos = asyncHandler(async (req, res) => {
-    const { page, limit } = req.validatedQuery || req.query;
-    const result = await videoService.listVideos({ page, limit });
+    const { page, limit, status } = req.validatedQuery || req.query;
+    const result = await videoService.listVideos({ page, limit, status });
     return response(res, 200, 'Videos fetched successfully.', result);
 });
 

@@ -11,6 +11,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('stream');
   const [uploadPhase, setUploadPhase] = useState('idle');
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
 
   const [videos, setVideos] = useState([]);
   const [pagination, setPagination] = useState({
@@ -24,22 +25,40 @@ export default function App() {
   const [isLoadingVideos, setIsLoadingVideos] = useState(true);
   const [videosError, setVideosError] = useState('');
   const [progressByVideoId, setProgressByVideoId] = useState({});
+  const [statusCounts, setStatusCounts] = useState({
+    all: 0,
+    processed: 0,
+    processing: 0,
+    uploaded: 0,
+    uploading: 0,
+    failed: 0,
+  });
 
-  const loadVideos = useCallback(async (targetPage = 1) => {
-    setIsLoadingVideos(true);
-    setVideosError('');
-    try {
-      const data = await fetchVideos({ page: targetPage, limit: PAGE_LIMIT });
-      setVideos(data?.videos || []);
-      if (data?.pagination) {
-        setPagination(data.pagination);
+  const loadVideos = useCallback(
+    async (targetPage = 1, targetStatus = statusFilter) => {
+      setIsLoadingVideos(true);
+      setVideosError('');
+      try {
+        const data = await fetchVideos({
+          page: targetPage,
+          limit: PAGE_LIMIT,
+          status: targetStatus,
+        });
+        setVideos(data?.videos || []);
+        if (data?.statusCounts) {
+          setStatusCounts(data.statusCounts);
+        }
+        if (data?.pagination) {
+          setPagination(data.pagination);
+        }
+      } catch (err) {
+        setVideosError(err?.message || 'Unable to fetch videos from the server.');
+      } finally {
+        setIsLoadingVideos(false);
       }
-    } catch (err) {
-      setVideosError(err?.message || 'Unable to fetch videos from the server.');
-    } finally {
-      setIsLoadingVideos(false);
-    }
-  }, []);
+    },
+    [statusFilter]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -47,6 +66,9 @@ export default function App() {
     fetchVideos({ page: 1, limit: PAGE_LIMIT, signal: controller.signal })
       .then((data) => {
         setVideos(data?.videos || []);
+        if (data?.statusCounts) {
+          setStatusCounts(data.statusCounts);
+        }
         if (data?.pagination) {
           setPagination(data.pagination);
         }
@@ -136,10 +158,15 @@ export default function App() {
     };
   }, [activeTab, processingIdsKey, pagination.page, loadVideos]);
 
+  const handleStatusChange = (nextStatus) => {
+    setStatusFilter(nextStatus);
+    loadVideos(1, nextStatus);
+  };
+
   const handleTabChange = (nextTab) => {
     setActiveTab(nextTab);
     if (nextTab === 'stream') {
-      loadVideos(1);
+      loadVideos(1, statusFilter);
     }
   };
 
@@ -179,13 +206,16 @@ export default function App() {
             >
               <StreamLibrary
                 videos={videos}
+                statusCounts={statusCounts}
+                statusFilter={statusFilter}
+                onStatusChange={handleStatusChange}
                 progressByVideoId={progressByVideoId}
                 pagination={pagination}
                 isLoading={isLoadingVideos}
                 error={videosError}
                 searchQuery={searchQuery}
-                onPageChange={(nextPage) => loadVideos(nextPage)}
-                onRefresh={() => loadVideos(pagination.page)}
+                onPageChange={(nextPage) => loadVideos(nextPage, statusFilter)}
+                onRefresh={() => loadVideos(pagination.page, statusFilter)}
               />
             </motion.div>
           )}

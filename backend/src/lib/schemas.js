@@ -86,7 +86,10 @@ export const listVideosQuerySchema = z.object({
         .int('Limit must be an integer.')
         .min(1, 'Limit must be at least 1.')
         .max(50, 'Limit cannot exceed 50.')
-        .default(20)
+        .default(20),
+    status: z
+        .enum(Object.values(CONSTANTS.VIDEO.STATUS))
+        .optional()
 });
 
 export const batchVideoStatusSchema = z.object({

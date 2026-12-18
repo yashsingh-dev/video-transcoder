@@ -301,6 +301,9 @@ function YouTubeVideoCard({ video, liveProgress }) {
 
 export default function StreamLibrary({
   videos = [],
+  statusCounts: serverStatusCounts,
+  statusFilter = 'all',
+  onStatusChange,
   progressByVideoId = {},
   pagination,
   isLoading,
@@ -309,9 +312,11 @@ export default function StreamLibrary({
   onPageChange,
   onRefresh,
 }) {
-  const [statusFilter, setStatusFilter] = useState('all');
 
   const statusCounts = useMemo(() => {
+    if (serverStatusCounts) {
+      return serverStatusCounts;
+    }
     const counts = {
       all: videos.length,
       processed: 0,
@@ -327,25 +332,18 @@ export default function StreamLibrary({
       }
     }
     return counts;
-  }, [videos]);
+  }, [serverStatusCounts, videos]);
 
   const filteredVideos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return videos.filter((video) => {
-      const matchesStatus =
-        statusFilter === 'all' ||
-        String(video.status || '').toLowerCase() === statusFilter;
-      if (!matchesStatus) return false;
-      if (!q) return true;
-
-      return (
-        (video.title || '').toLowerCase().includes(q) ||
-        (video.description || '').toLowerCase().includes(q) ||
-        (video.videoId || '').toLowerCase().includes(q) ||
-        (video.originalFileName || '').toLowerCase().includes(q)
-      );
-    });
-  }, [videos, statusFilter, searchQuery]);
+    if (!q) return videos;
+    return videos.filter((video) => (
+      (video.title || '').toLowerCase().includes(q) ||
+      (video.description || '').toLowerCase().includes(q) ||
+      (video.videoId || '').toLowerCase().includes(q) ||
+      (video.originalFileName || '').toLowerCase().includes(q)
+    ));
+  }, [videos, searchQuery]);
 
   const currentPage = pagination?.page ?? 1;
   const totalPages = pagination?.totalPages ?? 1;
@@ -369,7 +367,7 @@ export default function StreamLibrary({
                 type="button"
                 role="tab"
                 aria-selected={isActive}
-                onClick={() => setStatusFilter(filter.id)}
+                onClick={() => onStatusChange?.(filter.id)}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
                   isActive
                     ? 'bg-[#F1F1F1] text-[#0F0F0F]'

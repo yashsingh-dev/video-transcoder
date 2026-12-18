@@ -15,7 +15,8 @@ vi.mock('../../../src/models/video.model.js', () => ({
         findOne: vi.fn(),
         findOneAndUpdate: vi.fn(),
         find: vi.fn(),
-        countDocuments: vi.fn()
+        countDocuments: vi.fn(),
+        aggregate: vi.fn()
     }
 }));
 
@@ -220,6 +221,11 @@ describe('video.service', () => {
         const mockSort = vi.fn().mockReturnValue({ skip: mockSkip });
         VideoModel.find.mockReturnValue({ sort: mockSort });
         VideoModel.countDocuments.mockResolvedValue(25);
+        VideoModel.aggregate.mockResolvedValue([
+            { _id: CONSTANTS.VIDEO.STATUS.PROCESSED, count: 20 },
+            { _id: CONSTANTS.VIDEO.STATUS.PROCESSING, count: 3 },
+            { _id: CONSTANTS.VIDEO.STATUS.FAILED, count: 2 }
+        ]);
 
         const result = await videoService.listVideos({ page: 1, limit: 20 });
 
@@ -231,6 +237,14 @@ describe('video.service', () => {
         expect(result.videos[0].s3Bucket).toBeUndefined();
         expect(result.videos[0].queuedInRedis).toBe(true);
         expect(result.videos[0].workerTaskId).toBeUndefined();
+        expect(result.statusCounts).toEqual({
+            all: 25,
+            processed: 20,
+            processing: 3,
+            uploaded: 0,
+            uploading: 0,
+            failed: 2
+        });
         expect(result.pagination).toEqual({
             page: 1,
             limit: 20,
