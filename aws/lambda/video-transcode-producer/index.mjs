@@ -57,12 +57,16 @@ async function acquireMutex(redisClient, ownerToken, ttlSeconds = 15, maxAttempt
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const acquired = await redisClient.set(LAUNCH_MUTEX_KEY, ownerToken, 'EX', ttlSeconds, 'NX');
     if (acquired === 'OK') {
-      return true;
+      return 'acquired';
     }
     const jitterMs = 150 + Math.floor(Math.random() * 100);
     await new Promise((resolve) => setTimeout(resolve, jitterMs));
+
+    if ((await getActiveTaskCount()) >= MAX_CONCURRENCY) {
+      return 'capacity_full';
+    }
   }
-  return false;
+  return 'timeout';
 }
 
 async function launchEcsTasks(redisClient, desiredCount = 1) {
@@ -70,12 +74,19 @@ async function launchEcsTasks(redisClient, desiredCount = 1) {
     return { launched: 0, reason: 'ecs_not_configured' };
   }
 
-  const ownerToken = crypto.randomUUID();
-  const acquired = await acquireMutex(redisClient, ownerToken);
+  // Fast-path: exit immediately if 5 containers are already running (0 Redis mutex calls)
+  const initialActive = await getActiveTaskCount();
+  if (initialActive >= MAX_CONCURRENCY) {
+    console.log(`Concurrency limit already reached (${initialActive}/${MAX_CONCURRENCY} active). Skipping mutex.`);
+    return { launched: 0, activeTasks: initialActive };
+  }
 
-  if (!acquired) {
-    console.log('Could not acquire launch mutex in time. Jobs stay queued in Redis.');
-    return { launched: 0, reason: 'mutex_busy' };
+  const ownerToken = crypto.randomUUID();
+  const lockStatus = await acquireMutex(redisClient, ownerToken);
+
+  if (lockStatus !== 'acquired') {
+    console.log(`Stopped waiting for launch mutex (${lockStatus}). Jobs stay queued in Redis.`);
+    return { launched: 0, reason: lockStatus };
   }
 
   try {
