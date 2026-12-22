@@ -1,0 +1,10 @@
+{
+  "name": "video-transcoder-queue-sweeper",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "index.mjs",
+  "dependencies": {
+    "ioredis": "^5.4.2",
+    "mongodb": "^6.12.0"
+  }
+}
