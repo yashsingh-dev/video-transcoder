@@ -318,7 +318,7 @@ async function main() {
   await mongoClient.connect();
   const videos = mongoClient.db().collection('videos');
 
-  console.log('ECS Worker started. Draining Redis queue...');
+  console.log('ECS Worker started. Draining Redis queue.....');
 
   while (true) {
     // Reliable queue pop: move from queue tail to processing list
