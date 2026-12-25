@@ -289,7 +289,7 @@ async function processJob(rawJob, videos) {
     const attempts = (job.attempts || 0) + 1;
 
     if (attempts < MAX_ATTEMPTS) {
-      await setVideoProgress(videoId, 'failed', 0).catch(() => {});
+      await setVideoProgress(videoId, 'uploaded', 0).catch(() => {});
       await videos.updateOne(
         { videoId, status: 'processing' },
         { $set: { status: 'uploaded', updatedAt: new Date() } }
