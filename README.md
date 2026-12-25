@@ -260,6 +260,16 @@ Located in `aws/ecs-worker/`. Runs as a container that drains jobs from Redis un
    - Removes `/tmp/transcode/<videoId>` in `finally`.
    - Removes the job from `video:transcode:processing` (`redis.lrem`) in `main()`'s `finally`.
 
+### Design Trade-Off: Single-Worker ABR vs. Chunked Fan-Out (YouTube Scale)
+
+Large platforms like YouTube can afford massive clusters and custom hardware encoders to split a single video into many short chunks and transcode them in parallel across dozens of machines for minimal single-video latency.
+
+For this project, we intentionally chose a **single-worker, single-pass design** (one ECS Fargate task handles all ABR bitrates of a video) for **cost efficiency and simplicity**:
+
+- **Single decode pass:** FFmpeg's `-filter_complex` `split` decodes the source video once instead of once per resolution or chunk, reducing CPU usage and compute cost.
+- **No fan-out overhead:** Avoids launching many containers per video, downloading the raw source repeatedly from S3, and stitching chunked `.m3u8` playlists back together.
+- **Horizontal scaling across uploads:** Multiple concurrent uploads still run in parallel (one ECS task per video, up to `MAX_CONCURRENCY`), providing strong throughput per dollar for a smaller-scale project.
+
 ---
 
 ## CloudFront Delivery & Signed Cookies
