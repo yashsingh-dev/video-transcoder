@@ -23,36 +23,65 @@ A scalable, event-driven video ingestion, adaptive bitrate (ABR) HLS transcoding
 
 ## System Architecture
 
+The architecture is separated into two distinct pipelines so upload/transcoding and playback/streaming never mix:
+
+### 1. Upload & Transcoding Pipeline
+
 ```mermaid
 flowchart LR
-    Client["Client"] -->|1. Request batch presigned URLs| API["Express 5 API<br/>(backend/)"]
-    API -->|Create doc: status=uploading| DB[("MongoDB<br/>videos collection")]
-    API -->|Return presigned PUT URLs| Client
+    Client["Client"]
+    API["Express 5 API<br/>(backend/)"]
+    DB[("MongoDB<br/>videos collection")]
+    S3Raw[("S3 Raw Bucket<br/>raw-videos/{videoId}.{ext}")]
+    EB["Amazon EventBridge<br/>(default bus)"]
+    Producer["Lambda:<br/>video-transcode-producer"]
+    Redis[("Redis<br/>Queue & Progress")]
+    Sweeper["Lambda:<br/>video-transcoder-queue-sweeper"]
+    Consumer["Lambda:<br/>video-transcoder-consumer"]
+    ECS["ECS Fargate Worker<br/>(FFmpeg + FFprobe)"]
+    S3Out[("S3 Processed Output<br/>processed/{videoId}/")]
 
-    Client -->|2. Direct PUT upload| S3Raw[("S3 Raw Bucket<br/>raw-videos/{videoId}.{ext}")]
-    S3Raw -->|3. Object Created event| EB["Amazon EventBridge<br/>(default bus)"]
-    EB -->|Trigger| Producer["Lambda:<br/>video-transcode-producer"]
+    Client -->|"1. Request batch presigned URLs"| API
+    API -->|"2. Create doc: status=uploading"| DB
+    API -->|"3. Return presigned PUT URLs"| Client
+    Client -->|"4. Direct PUT upload"| S3Raw
+    S3Raw -->|"5. Object Created event"| EB
+    EB -->|"6. Trigger"| Producer
+    Producer -->|"7. status=uploaded, queuedInRedis=false"| DB
+    Producer -->|"8. LPUSH job"| Redis
+    Producer -->|"9. queuedInRedis=true"| DB
 
-    Producer -->|4. status=uploaded<br/>queuedInRedis=false| DB
-    Producer -->|5. LPUSH job| Redis[("Redis<br/>Queue & Progress")]
-    Producer -->|6. queuedInRedis=true| DB
+    Sweeper -.->|"9a. Find stale unqueued docs"| DB
+    Sweeper -.->|"9b. Re-queue missed jobs"| Redis
 
-    Sweeper["Lambda:<br/>video-transcoder-queue-sweeper"] -.->|Find stale unqueued docs| DB
-    Sweeper -.->|Re-queue missed jobs| Redis
+    Consumer -->|"10. Check LLEN"| Redis
+    Consumer -->|"11. ListTasks / RunTask"| ECS
+    ECS -->|"12. LMOVE job"| Redis
+    ECS -->|"13. Claim: status=processing"| DB
+    ECS -->|"14. Download raw video"| S3Raw
+    ECS -->|"15. Live progress %"| Redis
+    ECS -->|"16. Upload fMP4 HLS + thumbnail"| S3Out
+    ECS -->|"17. Mark status=processed"| DB
+    ECS -->|"18. Delete raw video"| S3Raw
+```
 
-    Consumer["Lambda:<br/>video-transcoder-consumer"] -->|Check LLEN| Redis
-    Consumer -->|ListTasks / RunTask| ECS["ECS Fargate Worker<br/>(FFmpeg + FFprobe)"]
+### 2. Streaming & Playback Pipeline
 
-    ECS -->|LMOVE job| Redis
-    ECS -->|Claim & update status| DB
-    ECS -->|Live progress %| Redis
-    ECS -->|Download raw video| S3Raw
-    ECS -->|Upload fMP4 HLS + thumbnail| S3Out[("S3 Processed Output<br/>processed/{videoId}/")]
-    ECS -->|Delete raw video on success| S3Raw
+```mermaid
+flowchart LR
+    Client["Client"]
+    API["Express 5 API<br/>(backend/)"]
+    DB[("MongoDB<br/>videos collection")]
+    CF["CloudFront CDN<br/>(OAC + Signed Cookies)"]
+    S3Out[("S3 Processed Output<br/>processed/{videoId}/")]
 
-    CF["CloudFront CDN<br/>(OAC + Signed Cookies)"] -->|Fetch on cache miss| S3Out
-    API -->|Issue Signed Cookies & streamUrl| Client
-    Client -->|Stream master.m3u8 & .m4s| CF
+    Client -->|"1. GET /api/v1/videos/:videoId"| API
+    API -->|"2. Fetch video metadata"| DB
+    API -->|"3. Issue Signed Cookies & streamUrl"| Client
+    Client -->|"4. Stream master.m3u8 & .m4s (with cookies)"| CF
+    CF -->|"5. Fetch on cache miss (OAC)"| S3Out
+    S3Out -->|"6. Return origin object"| CF
+    CF -->|"7. Deliver cached/edge segments"| Client
 ```
 
 ### Core Design Principles
