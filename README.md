@@ -36,7 +36,9 @@ flowchart LR
     EB["Amazon EventBridge<br/>(default bus)"]
     Producer["Lambda:<br/>video-transcode-producer"]
     Redis[("Redis<br/>Queue & Progress")]
+    SweeperSched["EventBridge Schedule<br/>(Every 5 min)"]
     Sweeper["Lambda:<br/>video-transcoder-queue-sweeper"]
+    ConsumerSched["EventBridge Schedule<br/>(Every 10 min)"]
     Consumer["Lambda:<br/>video-transcoder-consumer"]
     ECS["ECS Fargate Worker<br/>(FFmpeg + FFprobe)"]
     S3Out[("S3 Processed Output<br/>processed/{videoId}/")]
@@ -51,9 +53,11 @@ flowchart LR
     Producer -->|"8. LPUSH job"| Redis
     Producer -->|"9. queuedInRedis=true"| DB
 
+    SweeperSched -.->|"Scheduled trigger (every 5 min)"| Sweeper
     Sweeper -.->|"9a. Find stale unqueued docs"| DB
     Sweeper -.->|"9b. Re-queue missed jobs"| Redis
 
+    ConsumerSched -->|"Scheduled trigger (every 10 min)"| Consumer
     Consumer -->|"10. Check LLEN"| Redis
     Consumer -->|"11. ListTasks / RunTask"| ECS
     ECS -->|"12. LMOVE job"| Redis
@@ -201,7 +205,7 @@ backend/
 > Why set `queuedInRedis: false` first? If Redis is down or throws during Step 2, the video stays safely persisted in MongoDB as `status: 'uploaded', queuedInRedis: false`, allowing the sweeper Lambda to automatically recover it later.
 
 ### 3. Lambda: `video-transcoder-queue-sweeper` (`aws/lambda/video-transcoder-queue-sweeper`)
-- **Trigger:** EventBridge Schedule (e.g., every 5–10 minutes).
+- **Trigger:** Amazon EventBridge Scheduler (runs **every 5 minutes**).
 - Finds up to `SWEEP_BATCH_LIMIT` (default `20`) documents where:
   - `status: 'uploaded'`
   - `queuedInRedis: false`
@@ -209,7 +213,7 @@ backend/
 - Re-pushes each missed job into `video:transcode:queue` and flips `queuedInRedis: true` in MongoDB.
 
 ### 4. Lambda: `video-transcoder-consumer` (`aws/lambda/video-transcoder-consumer`)
-- **Trigger:** EventBridge Schedule (e.g., every 1–5 minutes).
+- **Trigger:** Amazon EventBridge Scheduler (runs **every 10 minutes**).
 - Reads `LLEN video:transcode:queue`. If `0`, exits immediately without touching ECS.
 - Queries active Fargate tasks (`PROVISIONING`, `PENDING`, `RUNNING`) via `ListTasksCommand` for the configured cluster and task family.
 - Computes `availableSlots = MAX_CONCURRENCY - activeTasks` (default `MAX_CONCURRENCY = 5`).
