@@ -28,58 +28,83 @@ jobs:
             sweeper:
               - 'aws/lambda/video-transcoder-queue-sweeper/**'
 
-  deploy:
+  deploy-producer:
+    name: Deploy video-transcode-producer
     needs: changes
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      needs.changes.outputs.producer == 'true' ||
-      needs.changes.outputs.consumer == 'true' ||
-      needs.changes.outputs.sweeper == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.producer == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: video-transcode-producer
-            dir: aws/lambda/video-transcode-producer
-            should_deploy: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.producer == 'true' }}
-          - name: video-transcoder-consumer
-            dir: aws/lambda/video-transcoder-consumer
-            should_deploy: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.consumer == 'true' }}
-          - name: video-transcoder-queue-sweeper
-            dir: aws/lambda/video-transcoder-queue-sweeper
-            should_deploy: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.sweeper == 'true' }}
-
     steps:
-      - name: Checkout repository
-        if: matrix.should_deploy == 'true'
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        if: matrix.should_deploy == 'true'
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
       - name: Install production dependencies & zip package
-        if: matrix.should_deploy == 'true'
-        working-directory: ${{ matrix.dir }}
+        working-directory: aws/lambda/video-transcode-producer
         run: |
           npm ci --omit=dev
           zip -rq function.zip index.mjs package.json node_modules
-
-      - name: Configure AWS credentials
-        if: matrix.should_deploy == 'true'
-        uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
-
-      - name: Deploy ${{ matrix.name }} to AWS Lambda
-        if: matrix.should_deploy == 'true'
-        working-directory: ${{ matrix.dir }}
+      - name: Update Lambda function code
+        working-directory: aws/lambda/video-transcode-producer
         run: |
           aws lambda update-function-code \
-            --function-name "${{ matrix.name }}" \
+            --function-name "video-transcode-producer" \
+            --zip-file fileb://function.zip
+
+  deploy-consumer:
+    name: Deploy video-transcoder-consumer
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.consumer == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install production dependencies & zip package
+        working-directory: aws/lambda/video-transcoder-consumer
+        run: |
+          npm ci --omit=dev
+          zip -rq function.zip index.mjs package.json node_modules
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - name: Update Lambda function code
+        working-directory: aws/lambda/video-transcoder-consumer
+        run: |
+          aws lambda update-function-code \
+            --function-name "video-transcoder-consumer" \
+            --zip-file fileb://function.zip
+
+  deploy-sweeper:
+    name: Deploy video-transcoder-queue-sweeper
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.sweeper == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install production dependencies & zip package
+        working-directory: aws/lambda/video-transcoder-queue-sweeper
+        run: |
+          npm ci --omit=dev
+          zip -rq function.zip index.mjs package.json node_modules
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+      - name: Update Lambda function code
+        working-directory: aws/lambda/video-transcoder-queue-sweeper
+        run: |
+          aws lambda update-function-code \
+            --function-name "video-transcoder-queue-sweeper" \
             --zip-file fileb://function.zip
