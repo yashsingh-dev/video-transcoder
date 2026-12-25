@@ -67,6 +67,10 @@ export const handler = async (event) => {
     return { statusCode: 200, body: JSON.stringify({ skipped: true, videoId }) };
   }
 
+  // TEMP TEST: Simulate Redis being down (leaves status='uploaded' & queuedInRedis=false)
+  console.warn(`Simulated Redis outage for videoId=${videoId}`);
+  return { statusCode: 503, body: JSON.stringify({ simulatedRedisDown: true, videoId }) };
+
   // 2. Push job to Redis FIFO queue
   const job = {
     videoId,
