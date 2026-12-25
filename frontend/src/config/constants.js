@@ -57,11 +57,18 @@ export function resolveAllowedMimeType(file) {
   if (!file) return null;
 
   const rawType = (file.type || '').trim().toLowerCase();
-  if (rawType) {
-    return ALLOWED_VIDEO_FORMATS[rawType] ? rawType : null;
+  if (rawType && ALLOWED_VIDEO_FORMATS[rawType]) {
+    return rawType;
   }
 
-  if (file.name?.toLowerCase().endsWith('.mkv')) {
+  if (rawType === 'video/matroska' || rawType === 'application/x-matroska') {
+    return 'video/x-matroska';
+  }
+
+  if (
+    file.name?.toLowerCase().endsWith('.mkv') &&
+    (!rawType || rawType === 'application/octet-stream')
+  ) {
     return 'video/x-matroska';
   }
 

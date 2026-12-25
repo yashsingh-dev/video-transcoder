@@ -40,6 +40,11 @@ export const requestPresignedUrlSchema = z.object({
         .string()
         .trim()
         .toLowerCase()
+        .transform((val) =>
+            val === 'video/matroska' || val === 'application/x-matroska'
+                ? 'video/x-matroska'
+                : val
+        )
         .refine((val) => allowedMimeTypes.includes(val), {
             message: `Unsupported video format. Allowed formats: ${Object.values(CONSTANTS.VIDEO.ALLOWED_FORMATS).map((f) => f.label).join(', ')}.`
         }),
