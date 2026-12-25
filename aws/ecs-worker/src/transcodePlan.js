@@ -1,13 +1,75 @@
 export const ABR_RUNGS = [
-  { height: 1080, label: '1080p', videoBitrate: '5000k', maxrate: '5350k', bufsize: '7500k', bandwidth: 5500000 },
-  { height: 720,  label: '720p',  videoBitrate: '2800k', maxrate: '2996k', bufsize: '4200k', bandwidth: 3100000 },
-  { height: 480,  label: '480p',  videoBitrate: '1400k', maxrate: '1498k', bufsize: '2100k', bandwidth: 1600000 },
-  { height: 360,  label: '360p',  videoBitrate: '800k',  maxrate: '856k',  bufsize: '1200k', bandwidth: 950000  },
-  { height: 240,  label: '240p',  videoBitrate: '450k',  maxrate: '482k',  bufsize: '675k',  bandwidth: 550000  },
-  { height: 144,  label: '144p',  videoBitrate: '220k',  maxrate: '235k',  bufsize: '330k',  bandwidth: 300000  },
+  {
+    height: 1080,
+    label: '1080p',
+    videoBitrate: '5000k',
+    maxrate: '5350k',
+    bufsize: '7500k',
+    audioBitrate: '128k',
+    level: '4.0',
+    videoCodec: 'avc1.4d4028',
+    bandwidth: 5500000,
+  },
+  {
+    height: 720,
+    label: '720p',
+    videoBitrate: '2800k',
+    maxrate: '2996k',
+    bufsize: '4200k',
+    audioBitrate: '128k',
+    level: '3.1',
+    videoCodec: 'avc1.4d401f',
+    bandwidth: 3100000,
+  },
+  {
+    height: 480,
+    label: '480p',
+    videoBitrate: '1400k',
+    maxrate: '1498k',
+    bufsize: '2100k',
+    audioBitrate: '96k',
+    level: '3.1',
+    videoCodec: 'avc1.4d401f',
+    bandwidth: 1600000,
+  },
+  {
+    height: 360,
+    label: '360p',
+    videoBitrate: '800k',
+    maxrate: '856k',
+    bufsize: '1200k',
+    audioBitrate: '96k',
+    level: '3.0',
+    videoCodec: 'avc1.4d401e',
+    bandwidth: 950000,
+  },
+  {
+    height: 240,
+    label: '240p',
+    videoBitrate: '450k',
+    maxrate: '482k',
+    bufsize: '675k',
+    audioBitrate: '64k',
+    level: '2.1',
+    videoCodec: 'avc1.4d4015',
+    bandwidth: 550000,
+  },
+  {
+    height: 144,
+    label: '144p',
+    videoBitrate: '220k',
+    maxrate: '235k',
+    bufsize: '330k',
+    audioBitrate: '64k',
+    level: '2.0',
+    videoCodec: 'avc1.4d4014',
+    bandwidth: 300000,
+  },
 ];
 
 const DEFAULT_MAX_DURATION_SEC = 4 * 60 * 60; // 4 hours max guard against corrupt/bomb files
+const AUDIO_SAMPLE_RATE = '48000';
+const LOUDNORM_FILTER = 'loudnorm=I=-16:TP=-1.5:LRA=11';
 
 export function parseProbeMetadata(probeJson, maxDurationSec = DEFAULT_MAX_DURATION_SEC) {
   const streams = Array.isArray(probeJson?.streams) ? probeJson.streams : [];
@@ -55,6 +117,49 @@ export function selectDownwardLadder(shortSide) {
   return rungs;
 }
 
+/**
+ * Selects the scaled audio bitrate matching the highest video rung in the ladder.
+ * Used for the single separate audio rendition (128k for 720p/1080p, 96k for 360p/480p, 64k for <=240p).
+ */
+export function selectAudioBitrate(ladder) {
+  return ladder[0]?.audioBitrate || '128k';
+}
+
+/**
+ * Computes exact even-aligned output dimensions preserving the source video's aspect ratio.
+ */
+export function computeOutputDimensions(rungHeight, sourceWidth, sourceHeight, isPortrait) {
+  if (
+    !Number.isFinite(sourceWidth) ||
+    !Number.isFinite(sourceHeight) ||
+    sourceWidth <= 0 ||
+    sourceHeight <= 0
+  ) {
+    const approxLongSide = Math.round((rungHeight * 16) / 9 / 2) * 2;
+    return isPortrait
+      ? { width: rungHeight, height: approxLongSide }
+      : { width: approxLongSide, height: rungHeight };
+  }
+
+  if (isPortrait) {
+    const outHeight = Math.round((rungHeight * sourceHeight) / sourceWidth / 2) * 2;
+    return { width: rungHeight, height: outHeight };
+  }
+
+  const outWidth = Math.round((rungHeight * sourceWidth) / sourceHeight / 2) * 2;
+  return { width: outWidth, height: rungHeight };
+}
+
+function bitrateToBps(bitrateStr) {
+  const match = /^(\d+(?:\.\d+)?)([kKmM]?)$/.exec(String(bitrateStr));
+  if (!match) return 0;
+  const val = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  if (unit === 'm') return Math.round(val * 1_000_000);
+  if (unit === 'k') return Math.round(val * 1_000);
+  return Math.round(val);
+}
+
 export function buildFfmpegArgs({ inputPath, outputDir, ladder, hasAudio, isPortrait }) {
   const splitLabels = ladder.map((_, i) => `[v${i}]`).join('');
   const scaleFilters = ladder
@@ -68,49 +173,86 @@ export function buildFfmpegArgs({ inputPath, outputDir, ladder, hasAudio, isPort
 
   const args = ['-y', '-progress', 'pipe:1', '-nostats', '-i', inputPath, '-filter_complex', filterComplex];
 
+  // Video-only fMP4 HLS renditions with exact H.264 level and frame-rate-independent 2s keyframes
   ladder.forEach((rung, i) => {
     args.push(
       '-map', `[v${i}out]`,
       '-c:v', 'libx264',
       '-preset', 'veryfast',
       '-profile:v', 'main',
+      '-level:v', rung.level,
       '-pix_fmt', 'yuv420p',
       '-b:v', rung.videoBitrate,
       '-maxrate', rung.maxrate,
       '-bufsize', rung.bufsize,
       '-force_key_frames', 'expr:gte(t,n_forced*2)',
-      '-sc_threshold', '0'
-    );
-
-    if (hasAudio) {
-      args.push('-map', '0:a:0', '-c:a', 'aac', '-b:a', '128k', '-ac', '2');
-    }
-
-    args.push(
+      '-sc_threshold', '0',
       '-f', 'hls',
       '-hls_time', '4',
       '-hls_playlist_type', 'vod',
       '-hls_flags', 'independent_segments',
-      '-hls_segment_filename', `${outputDir}/${rung.label}/seg_%03d.ts`,
+      '-hls_segment_type', 'fmp4',
+      '-hls_fmp4_init_filename', 'init.mp4',
+      '-hls_segment_filename', `${outputDir}/${rung.label}/seg_%03d.m4s`,
       `${outputDir}/${rung.label}/index.m3u8`
     );
   });
 
+  // Single separate loudness-normalized fMP4 audio rendition (encoded once, shared across all video rungs)
+  if (hasAudio) {
+    const audioBitrate = selectAudioBitrate(ladder);
+    args.push(
+      '-map', '0:a:0',
+      '-vn',
+      '-c:a', 'aac',
+      '-b:a', audioBitrate,
+      '-ac', '2',
+      '-af', LOUDNORM_FILTER,
+      '-ar', AUDIO_SAMPLE_RATE,
+      '-f', 'hls',
+      '-hls_time', '4',
+      '-hls_playlist_type', 'vod',
+      '-hls_flags', 'independent_segments',
+      '-hls_segment_type', 'fmp4',
+      '-hls_fmp4_init_filename', 'init.mp4',
+      '-hls_segment_filename', `${outputDir}/audio/seg_%03d.m4s`,
+      `${outputDir}/audio/index.m3u8`
+    );
+  }
+
   return args;
 }
 
-export function buildMasterPlaylist(ladder, isPortrait, hasAudio = true) {
-  const lines = ['#EXTM3U', '#EXT-X-VERSION:3'];
-  const codecs = hasAudio ? 'avc1.4d401f,mp4a.40.2' : 'avc1.4d401f';
+export function buildMasterPlaylist(
+  ladder,
+  isPortrait,
+  hasAudio = true,
+  sourceWidth = null,
+  sourceHeight = null
+) {
+  const lines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-INDEPENDENT-SEGMENTS'];
+
+  const audioBitrateBps = hasAudio ? bitrateToBps(selectAudioBitrate(ladder)) : 0;
+
+  if (hasAudio) {
+    lines.push(
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Default",DEFAULT=YES,AUTOSELECT=YES,URI="audio/index.m3u8"'
+    );
+  }
 
   for (const rung of ladder) {
-    const approxLongSide = Math.round((rung.height * 16) / 9 / 2) * 2;
-    const resolution = isPortrait
-      ? `${rung.height}x${approxLongSide}`
-      : `${approxLongSide}x${rung.height}`;
+    const { width, height } = computeOutputDimensions(
+      rung.height,
+      sourceWidth,
+      sourceHeight,
+      isPortrait
+    );
+    const codecs = hasAudio ? `${rung.videoCodec},mp4a.40.2` : rung.videoCodec;
+    const peakBandwidth = bitrateToBps(rung.maxrate) + audioBitrateBps;
+    const audioAttr = hasAudio ? ',AUDIO="audio"' : '';
 
     lines.push(
-      `#EXT-X-STREAM-INF:BANDWIDTH=${rung.bandwidth},RESOLUTION=${resolution},CODECS="${codecs}"`
+      `#EXT-X-STREAM-INF:BANDWIDTH=${peakBandwidth},RESOLUTION=${width}x${height},CODECS="${codecs}"${audioAttr}`
     );
     lines.push(`${rung.label}/index.m3u8`);
   }

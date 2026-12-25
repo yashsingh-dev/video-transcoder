@@ -3,7 +3,9 @@ import {
   buildFfmpegArgs,
   buildMasterPlaylist,
   buildThumbnailArgs,
+  computeOutputDimensions,
   parseProbeMetadata,
+  selectAudioBitrate,
   selectDownwardLadder,
 } from '../src/transcodePlan.js';
 
@@ -40,7 +42,57 @@ describe('transcodePlan', () => {
     ]);
   });
 
-  it('handles portrait 1080x1920 videos without upscaling or distortion', () => {
+  it('scales audio bitrate per ladder tier (128k / 96k / 64k)', () => {
+    expect(selectAudioBitrate(selectDownwardLadder(1080))).toBe('128k');
+    expect(selectAudioBitrate(selectDownwardLadder(720))).toBe('128k');
+    expect(selectAudioBitrate(selectDownwardLadder(480))).toBe('96k');
+    expect(selectAudioBitrate(selectDownwardLadder(360))).toBe('96k');
+    expect(selectAudioBitrate(selectDownwardLadder(240))).toBe('64k');
+    expect(selectAudioBitrate(selectDownwardLadder(144))).toBe('64k');
+  });
+
+  it('computes exact output dimensions for ultrawide and portrait videos', () => {
+    expect(computeOutputDimensions(1080, 2560, 1080, false)).toEqual({ width: 2560, height: 1080 });
+    expect(computeOutputDimensions(720, 2560, 1080, false)).toEqual({ width: 1706, height: 720 });
+    expect(computeOutputDimensions(1080, 1080, 1920, true)).toEqual({ width: 1080, height: 1920 });
+    expect(computeOutputDimensions(720, 1080, 1920, true)).toEqual({ width: 720, height: 1280 });
+  });
+
+  it('builds fMP4 video-only rungs + single loudness-normalized 48kHz separate audio rendition', () => {
+    const ladder = selectDownwardLadder(1080);
+    const args = buildFfmpegArgs({
+      inputPath: '/tmp/in.mp4',
+      outputDir: '/tmp/hls',
+      ladder,
+      hasAudio: true,
+      isPortrait: false,
+    });
+    const joined = args.join(' ');
+
+    // Video uses fMP4 init.mp4 + .m4s + per-rung H.264 levels
+    expect(joined).toContain('-hls_segment_type fmp4');
+    expect(joined).toContain('-hls_fmp4_init_filename init.mp4');
+    expect(joined).toContain('/tmp/hls/1080p/seg_%03d.m4s');
+    expect(joined).toContain('-level:v 4.0');
+    expect(joined).toContain('-level:v 3.1');
+    expect(joined).toContain('-level:v 3.0');
+
+    // Audio is encoded ONCE (separate output) with -ar 48000 and loudnorm
+    expect(joined.match(/0:a:0/g)).toHaveLength(1);
+    expect(joined).toContain('-ar 48000');
+    expect(joined).toContain('loudnorm=I=-16:TP=-1.5:LRA=11');
+    expect(joined).toContain('-b:a 128k');
+    expect(joined).toContain('/tmp/hls/audio/index.m3u8');
+
+    const master = buildMasterPlaylist(ladder, false, true, 2560, 1080);
+    expect(master).toContain('#EXT-X-VERSION:7');
+    expect(master).toContain('#EXT-X-INDEPENDENT-SEGMENTS');
+    expect(master).toContain('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Default",DEFAULT=YES,AUTOSELECT=YES,URI="audio/index.m3u8"');
+    expect(master).toContain('RESOLUTION=2560x1080,CODECS="avc1.4d4028,mp4a.40.2",AUDIO="audio"');
+    expect(master).toContain('RESOLUTION=1706x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="audio"');
+  });
+
+  it('handles portrait 1080x1920 silent videos without upscaling, distortion, or audio track', () => {
     const metaPortrait = parseProbeMetadata({
       streams: [{ codec_type: 'video', width: 1080, height: 1920 }],
       format: { duration: '30' },
@@ -62,8 +114,11 @@ describe('transcodePlan', () => {
     expect(args.join(' ')).toContain('scale=1080:-2');
     expect(args.join(' ')).not.toContain('0:a:0');
 
-    const master = buildMasterPlaylist(ladder, true);
-    expect(master).toContain('RESOLUTION=1080x1920');
+    const master = buildMasterPlaylist(ladder, true, false, 1080, 1920);
+    expect(master).toContain('#EXT-X-VERSION:7');
+    expect(master).not.toContain('#EXT-X-MEDIA:TYPE=AUDIO');
+    expect(master).not.toContain('AUDIO="audio"');
+    expect(master).toContain('RESOLUTION=1080x1920,CODECS="avc1.4d4028"');
     expect(master).toContain('1080p/index.m3u8');
   });
 

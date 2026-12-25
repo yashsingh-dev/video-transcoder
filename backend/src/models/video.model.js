@@ -59,8 +59,7 @@ const videoSchema = new mongoose.Schema(
         status: {
             type: String,
             enum: Object.values(CONSTANTS.VIDEO.STATUS),
-            default: CONSTANTS.VIDEO.STATUS.UPLOADING,
-            index: true
+            default: CONSTANTS.VIDEO.STATUS.UPLOADING
         },
         failureReason: {
             type: String,
@@ -100,6 +99,24 @@ const videoSchema = new mongoose.Schema(
     }
 );
 
+// 1. Default library listing: VideoModel.find({}).sort({ createdAt: -1 })
+videoSchema.index({ createdAt: -1 });
+
+// 2. Filtered listing + statusCounts aggregation: find({ status }).sort({ createdAt: -1 })
+videoSchema.index({ status: 1, createdAt: -1 });
+
+// 3. Queue sweeper: tiny partial index covering only unqueued 'uploaded' videos
+videoSchema.index(
+    { uploadedAt: 1 },
+    {
+        partialFilterExpression: {
+            status: CONSTANTS.VIDEO.STATUS.UPLOADED,
+            queuedInRedis: false
+        }
+    }
+);
+
+// 4. Auto-expire abandoned 'uploading' documents after 7 days
 videoSchema.index(
     { createdAt: 1 },
     {

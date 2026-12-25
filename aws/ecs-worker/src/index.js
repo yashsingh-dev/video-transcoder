@@ -30,8 +30,11 @@ const mongoClient = new MongoClient(process.env.MONGO_URI);
 let cachedTaskId = null;
 async function getEcsTaskId() {
   if (cachedTaskId) return cachedTaskId;
+
+  // AWS ECS Fargate automatically injects ECS_CONTAINER_METADATA_URI_V4 into every running container.
   const metaUri = process.env.ECS_CONTAINER_METADATA_URI_V4;
   if (!metaUri) return 'local';
+  
   try {
     const res = await fetch(`${metaUri}/task`);
     const data = await res.json();
@@ -96,6 +99,7 @@ async function setVideoProgress(videoId, status, percent) {
   });
   await redis.set(`video:progress:${videoId}`, payload, 'EX', 3600);
 }
+
 async function downloadFromS3(bucket, key, destPath) {
   const res = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
   await pipeline(res.Body, createWriteStream(destPath));
@@ -119,7 +123,7 @@ async function collectFiles(dir, prefix) {
 
 async function uploadDirectoryToS3(localDir, outputBucket, s3Prefix, concurrency = 12) {
   const allFiles = await collectFiles(localDir, s3Prefix);
-  // Upload .ts segments before .m3u8 playlists so manifests never reference missing segments
+  // Upload segments/init.mp4/thumbnail before .m3u8 playlists so manifests never reference missing files
   allFiles.sort((a, b) => Number(a.name.endsWith('.m3u8')) - Number(b.name.endsWith('.m3u8')));
 
   let index = 0;
@@ -130,11 +134,15 @@ async function uploadDirectoryToS3(localDir, outputBucket, s3Prefix, concurrency
       const isJpeg = file.name.endsWith('.jpg') || file.name.endsWith('.jpeg');
       const contentType = isPlaylist
         ? 'application/vnd.apple.mpegurl'
-        : file.name.endsWith('.ts')
-          ? 'video/mp2t'
-          : isJpeg
-            ? 'image/jpeg'
-            : 'application/octet-stream';
+        : file.name.endsWith('.m4s')
+          ? 'video/iso.segment'
+          : file.name.endsWith('.mp4')
+            ? 'video/mp4'
+            : file.name.endsWith('.ts')
+              ? 'video/mp2t'
+              : isJpeg
+                ? 'image/jpeg'
+                : 'application/octet-stream';
 
       await s3.send(
         new PutObjectCommand({
@@ -198,6 +206,9 @@ async function processJob(rawJob, videos) {
     for (const rung of ladder) {
       await fs.mkdir(path.join(outputDir, rung.label), { recursive: true });
     }
+    if (meta.hasAudio) {
+      await fs.mkdir(path.join(outputDir, 'audio'), { recursive: true });
+    }
 
     console.log(
       `[${videoId}] Transcoding (${meta.width}x${meta.height}, ${meta.durationSeconds}s) -> [${ladder.map((r) => r.label).join(', ')}]`
@@ -226,7 +237,13 @@ async function processJob(rawJob, videos) {
       }
     });
 
-    const masterContent = buildMasterPlaylist(ladder, meta.isPortrait, meta.hasAudio);
+    const masterContent = buildMasterPlaylist(
+      ladder,
+      meta.isPortrait,
+      meta.hasAudio,
+      meta.width,
+      meta.height
+    );
     await fs.writeFile(path.join(outputDir, 'master.m3u8'), masterContent, 'utf8');
 
     const thumbnailPath = path.join(outputDir, 'thumbnail.jpg');
@@ -302,6 +319,7 @@ async function main() {
   const videos = mongoClient.db().collection('videos');
 
   console.log('ECS Worker started. Draining Redis queue...');
+
   while (true) {
     // Reliable queue pop: move from queue tail to processing list
     const rawJob = await redis.lmove(QUEUE_KEY, PROCESSING_KEY, 'RIGHT', 'LEFT');

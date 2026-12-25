@@ -69,6 +69,9 @@ async function main() {
   for (const rung of ladder) {
     await fs.mkdir(path.join(outputDir, rung.label), { recursive: true });
   }
+  if (meta.hasAudio) {
+    await fs.mkdir(path.join(outputDir, 'audio'), { recursive: true });
+  }
 
   console.log('2. Running ffmpeg HLS transcode...');
   const ffmpegArgs = buildFfmpegArgs({
@@ -80,7 +83,13 @@ async function main() {
   });
   await runCommand('ffmpeg', ffmpegArgs);
 
-  const masterContent = buildMasterPlaylist(ladder, meta.isPortrait, meta.hasAudio);
+  const masterContent = buildMasterPlaylist(
+    ladder,
+    meta.isPortrait,
+    meta.hasAudio,
+    meta.width,
+    meta.height
+  );
   const masterPath = path.join(outputDir, 'master.m3u8');
   await fs.writeFile(masterPath, masterContent, 'utf8');
 
