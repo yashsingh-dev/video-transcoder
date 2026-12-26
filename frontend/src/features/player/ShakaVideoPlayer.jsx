@@ -51,6 +51,7 @@ export default function ShakaVideoPlayer({
   drmEnabled = false,
   drmSystem = 'org.w3.clearkey',
   licenseUrl = null,
+  fallbackDuration = null,
 }) {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
@@ -206,6 +207,38 @@ export default function ShakaVideoPlayer({
           ) {
             request.allowCrossSiteCredentials = true;
           }
+          if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) {
+            request.headers['Content-Type'] = 'application/json';
+          }
+        });
+
+        // Workaround for MPDs previously packaged without --generate_static_live_mpd:
+        // convert type="dynamic" (live) to type="static" (VOD) so Shaka starts at 0:00
+        // and stops polling manifest.mpd repeatedly.
+        netEngine.registerResponseFilter((type, response) => {
+          if (type !== shaka.net.NetworkingEngine.RequestType.MANIFEST) return;
+          if (!response?.uri?.toLowerCase().includes('.mpd')) return;
+
+          const decoder = new TextDecoder('utf-8');
+          const xml = decoder.decode(response.data);
+          if (!/type\s*=\s*"dynamic"/i.test(xml)) return;
+
+          let patched = xml
+            .replace(/type\s*=\s*"dynamic"/i, 'type="static"')
+            .replace(/\s+(minimumUpdatePeriod|availabilityStartTime|timeShiftBufferDepth|suggestedPresentationDelay|publishTime)\s*=\s*"[^"]*"/gi, '');
+
+          if (
+            !/mediaPresentationDuration\s*=/i.test(patched) &&
+            Number.isFinite(Number(fallbackDuration)) &&
+            Number(fallbackDuration) > 0
+          ) {
+            patched = patched.replace(
+              /<MPD\b/i,
+              `<MPD mediaPresentationDuration="PT${Math.round(Number(fallbackDuration))}S"`
+            );
+          }
+
+          response.data = new TextEncoder().encode(patched).buffer;
         });
 
         const config = {
@@ -231,7 +264,7 @@ export default function ShakaVideoPlayer({
         setPlayerError('');
         setSelectedTrackId(null);
 
-        await player.load(playableUrl);
+        await player.load(playableUrl, 0);
         if (cancelled) return;
         syncTracksFromPlayer(player);
       } catch (err) {
@@ -256,7 +289,7 @@ export default function ShakaVideoPlayer({
       player.destroy().catch(() => {});
       playerRef.current = null;
     };
-  }, [playableUrl, drmEnabled, drmSystem, licenseUrl, retryToken, syncTracksFromPlayer]);
+  }, [playableUrl, drmEnabled, drmSystem, licenseUrl, fallbackDuration, retryToken, syncTracksFromPlayer]);
 
   useEffect(() => {
     return () => {

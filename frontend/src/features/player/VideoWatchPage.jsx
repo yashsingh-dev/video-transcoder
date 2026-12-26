@@ -185,6 +185,7 @@ export default function VideoWatchPage({
                 drmEnabled={Boolean(video.drmEnabled)}
                 drmSystem={video.drmSystem || 'org.w3.clearkey'}
                 licenseUrl={licenseUrl}
+                fallbackDuration={video.durationSeconds}
               />
             ) : (
               <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/10">

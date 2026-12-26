@@ -243,7 +243,8 @@ describe('Video API integration', () => {
 
         const res = await request(app)
             .post(`/api/v1/videos/${videoId}/license`)
-            .send({ kids: ['abc'], type: 'temporary' });
+            .set('Content-Type', 'application/octet-stream')
+            .send(JSON.stringify({ kids: ['abc'], type: 'temporary' }));
 
         expect(res.status).toBe(200);
         expect(res.headers['cache-control']).toBe('no-store');

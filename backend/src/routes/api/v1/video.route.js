@@ -28,6 +28,7 @@ router.post(
 
 router.post(
     '/:videoId/license',
+    express.json({ type: '*/*', limit: '16kb' }),
     validate(existingVideoIdParamSchema, 'params'),
     validate(clearKeyLicenseSchema, 'body'),
     videoController.getClearKeyLicense

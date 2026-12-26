@@ -382,6 +382,7 @@ export function buildShakaPackagerArgs({
     'cenc',
     '--clear_lead',
     '0',
+    '--generate_static_live_mpd',
     '--mpd_output',
     `${outputDir}/manifest.mpd`,
     '--hls_master_playlist_output',

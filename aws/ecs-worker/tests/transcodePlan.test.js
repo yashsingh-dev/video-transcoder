@@ -195,6 +195,7 @@ describe('transcodePlan', () => {
     expect(joined).toContain(`--keys label=:key_id=${keyId}:key=${key}`);
     expect(joined).toContain('--protection_scheme cenc');
     expect(joined).toContain('--clear_lead 0');
+    expect(joined).toContain('--generate_static_live_mpd');
     expect(joined).toContain('--mpd_output /tmp/hls/manifest.mpd');
     expect(joined).toContain('--hls_master_playlist_output /tmp/hls/master.m3u8');
   });
