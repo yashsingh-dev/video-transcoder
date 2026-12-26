@@ -69,9 +69,37 @@ const videoSchema = new mongoose.Schema(
             type: String,
             default: null
         },
+        dashManifestKey: {
+            type: String,
+            default: null
+        },
         thumbnailKey: {
             type: String,
             default: null
+        },
+        drm: {
+            enabled: {
+                type: Boolean,
+                default: false
+            },
+            scheme: {
+                type: String,
+                default: null
+            },
+            system: {
+                type: String,
+                default: null
+            },
+            keyId: {
+                type: String,
+                default: null,
+                select: false
+            },
+            key: {
+                type: String,
+                default: null,
+                select: false
+            }
         },
         resolutions: {
             type: [String],

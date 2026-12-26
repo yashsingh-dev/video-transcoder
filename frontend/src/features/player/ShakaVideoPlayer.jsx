@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import shaka from 'shaka-player/dist/shaka-player.compiled';
 import {
   AlertCircle,
   Check,
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Lock,
   Maximize,
   Minimize,
   Pause,
@@ -14,6 +15,7 @@ import {
   RotateCcw,
   RotateCw,
   Settings,
+  Subtitles,
   Volume1,
   Volume2,
   VolumeX,
@@ -21,6 +23,14 @@ import {
 import { toProxiedCdnUrl } from '../../config/constants';
 
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+let polyfillsInstalled = false;
+function ensurePolyfills() {
+  if (!polyfillsInstalled) {
+    shaka.polyfill.installAll();
+    polyfillsInstalled = true;
+  }
+}
 
 function formatTime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -34,15 +44,22 @@ function formatTime(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
+export default function ShakaVideoPlayer({
+  manifestUrl,
+  posterUrl,
+  title,
+  drmEnabled = false,
+  drmSystem = 'org.w3.clearkey',
+  licenseUrl = null,
+}) {
   const containerRef = useRef(null);
   const videoRef = useRef(null);
-  const hlsRef = useRef(null);
+  const playerRef = useRef(null);
   const progressBarRef = useRef(null);
   const hideControlsTimerRef = useRef(null);
   const feedbackTimerRef = useRef(null);
 
-  const playableUrl = useMemo(() => toProxiedCdnUrl(streamUrl), [streamUrl]);
+  const playableUrl = useMemo(() => toProxiedCdnUrl(manifestUrl), [manifestUrl]);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
@@ -58,11 +75,13 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
   const [hoverPercent, setHoverPercent] = useState(null);
   const [hoverTime, setHoverTime] = useState(0);
 
-  // Settings menu: null | 'main' | 'quality' | 'speed'
+  // Settings menu: null | 'main' | 'quality' | 'speed' | 'subtitles'
   const [settingsPanel, setSettingsPanel] = useState(null);
   const [qualityLevels, setQualityLevels] = useState([]);
-  const [selectedLevel, setSelectedLevel] = useState(-1); // -1 = Auto
-  const [activeAutoLevel, setActiveAutoLevel] = useState(-1);
+  const [selectedTrackId, setSelectedTrackId] = useState(null); // null = Auto ABR
+  const [activeHeight, setActiveHeight] = useState(null);
+  const [textTracks, setTextTracks] = useState([]);
+  const [activeTextTrackId, setActiveTextTrackId] = useState(null);
 
   const [playerError, setPlayerError] = useState('');
   const [retryToken, setRetryToken] = useState(0);
@@ -91,89 +110,154 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
     }, 2500);
   }, [settingsPanel]);
 
-  // Initialize HLS.js (with cookie credentials & bounded look-ahead buffering)
+  const syncTracksFromPlayer = useCallback((player) => {
+    const variants = player.getVariantTracks() || [];
+    const byHeight = new Map();
+    let currentActiveHeight = null;
+
+    for (const track of variants) {
+      if (track.active && track.height) {
+        currentActiveHeight = track.height;
+      }
+      if (!track.height) continue;
+      const existing = byHeight.get(track.height);
+      if (!existing || (track.bandwidth || 0) > (existing.bandwidth || 0)) {
+        byHeight.set(track.height, track);
+      }
+    }
+
+    const sortedLevels = Array.from(byHeight.values())
+      .map((track) => ({
+        id: track.id,
+        height: track.height,
+        bandwidth: track.bandwidth || 0,
+        label: `${track.height}p`,
+        track,
+      }))
+      .sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
+
+    setQualityLevels(sortedLevels);
+    setActiveHeight(currentActiveHeight);
+
+    const texts = (player.getTextTracks() || []).map((t) => ({
+      id: t.id,
+      language: t.language || 'und',
+      label: t.label || t.language || 'Subtitles',
+      active: Boolean(t.active),
+    }));
+    setTextTracks(texts);
+    const activeText = texts.find((t) => t.active);
+    setActiveTextTrackId(activeText ? activeText.id : null);
+  }, []);
+
+  // Initialize Shaka Player (supports ClearKey DRM DASH + legacy unencrypted HLS)
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !playableUrl) return undefined;
 
-    let hls = null;
-    let recoveredMediaOnce = false;
+    ensurePolyfills();
 
-    if (Hls.isSupported()) {
-      hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: false,
-        startLevel: -1,
-        // Pre-buffer ~30s ahead so brief internet drops keep playing smoothly
-        maxBufferLength: 30,
-        maxMaxBufferLength: 60,
-        maxBufferSize: 60 * 1000 * 1000,
-        backBufferLength: 30,
-        xhrSetup: (xhr) => {
-          xhr.withCredentials = true;
-        },
-      });
-      hlsRef.current = hls;
-
-      hls.loadSource(playableUrl);
-      hls.attachMedia(video);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-        setPlayerError('');
-        const levels = (data?.levels || [])
-          .map((lvl, index) => ({
-            index,
-            height: lvl.height || 0,
-            bitrate: lvl.bitrate || 0,
-            label: lvl.height ? `${lvl.height}p` : `Level ${index + 1}`,
-          }))
-          .sort((a, b) => b.height - a.height || b.bitrate - a.bitrate);
-
-        setQualityLevels(levels);
-        setSelectedLevel(-1);
-      });
-
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_evt, data) => {
-        setActiveAutoLevel(data.level);
-      });
-
-      hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (!data.fatal) return;
-
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          setPlayerError(
-            'Network or authorization error while loading stream segments.'
-          );
-          hls.startLoad();
-          return;
-        }
-
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMediaOnce) {
-          recoveredMediaOnce = true;
-          hls.recoverMediaError();
-          return;
-        }
-
-        setPlayerError('Playback failed. Please retry.');
-        hls.destroy();
-      });
-    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = playableUrl;
-    } else {
+    if (!shaka.Player.isBrowserSupported()) {
       queueMicrotask(() => {
-        setPlayerError('HLS playback is not supported in this browser.');
+        setPlayerError('Shaka Player / MSE is not supported in this browser.');
       });
+      return undefined;
     }
 
-    return () => {
-      if (hls) {
-        hls.destroy();
-      }
-      hlsRef.current = null;
-    };
-  }, [playableUrl, retryToken]);
+    let cancelled = false;
+    const player = new shaka.Player();
+    playerRef.current = player;
 
-  // Cleanup timers on unmount
+    const onErrorEvent = (event) => {
+      const err = event?.detail;
+      if (!err) return;
+      if (err.severity === shaka.util.Error.Severity.CRITICAL) {
+        setPlayerError(
+          `Playback error (${err.code}). Check DRM license or stream availability.`
+        );
+      }
+    };
+
+    const onAdaptation = () => {
+      if (!cancelled) syncTracksFromPlayer(player);
+    };
+
+    const onBuffering = (event) => {
+      if (!cancelled) setIsBuffering(Boolean(event?.buffering));
+    };
+
+    player.addEventListener('error', onErrorEvent);
+    player.addEventListener('adaptation', onAdaptation);
+    player.addEventListener('trackschanged', onAdaptation);
+    player.addEventListener('buffering', onBuffering);
+
+    const init = async () => {
+      try {
+        await player.attach(video);
+        if (cancelled) return;
+
+        // Forward cookies (CloudFront Signed Cookies + license credentials)
+        const netEngine = player.getNetworkingEngine();
+        netEngine.registerRequestFilter((type, request) => {
+          if (
+            type === shaka.net.NetworkingEngine.RequestType.MANIFEST ||
+            type === shaka.net.NetworkingEngine.RequestType.SEGMENT ||
+            type === shaka.net.NetworkingEngine.RequestType.LICENSE
+          ) {
+            request.allowCrossSiteCredentials = true;
+          }
+        });
+
+        const config = {
+          abr: {
+            enabled: true,
+          },
+          streaming: {
+            bufferingGoal: 30,
+            bufferBehind: 30,
+            rebufferingGoal: 2,
+          },
+        };
+
+        if (drmEnabled && licenseUrl) {
+          config.drm = {
+            servers: {
+              [drmSystem || 'org.w3.clearkey']: licenseUrl,
+            },
+          };
+        }
+
+        player.configure(config);
+        setPlayerError('');
+        setSelectedTrackId(null);
+
+        await player.load(playableUrl);
+        if (cancelled) return;
+        syncTracksFromPlayer(player);
+      } catch (err) {
+        if (cancelled || err?.code === shaka.util.Error.Code.LOAD_INTERRUPTED) {
+          return;
+        }
+        setPlayerError(
+          err?.message ||
+            'Failed to load stream. Ensure the manifest and DRM license are reachable.'
+        );
+      }
+    };
+
+    init();
+
+    return () => {
+      cancelled = true;
+      player.removeEventListener('error', onErrorEvent);
+      player.removeEventListener('adaptation', onAdaptation);
+      player.removeEventListener('trackschanged', onAdaptation);
+      player.removeEventListener('buffering', onBuffering);
+      player.destroy().catch(() => {});
+      playerRef.current = null;
+    };
+  }, [playableUrl, drmEnabled, drmSystem, licenseUrl, retryToken, syncTracksFromPlayer]);
+
   useEffect(() => {
     return () => {
       if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
@@ -181,7 +265,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
     };
   }, []);
 
-  // Sync fullscreen state
   useEffect(() => {
     const onFullscreenChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -264,12 +347,8 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
   useEffect(() => {
     if (!isScrubbing) return undefined;
 
-    const handlePointerMove = (e) => {
-      seekToClientX(e.clientX);
-    };
-    const handlePointerUp = () => {
-      setIsScrubbing(false);
-    };
+    const handlePointerMove = (e) => seekToClientX(e.clientX);
+    const handlePointerUp = () => setIsScrubbing(false);
 
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
@@ -316,12 +395,37 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
     }
   }, [volume, triggerFeedback]);
 
-  const handleSelectQuality = (levelIndex) => {
-    const hls = hlsRef.current;
-    if (hls) {
-      hls.currentLevel = levelIndex;
+  const handleSelectQuality = (levelObj) => {
+    const player = playerRef.current;
+    if (!player) return;
+
+    if (!levelObj) {
+      player.configure({ abr: { enabled: true } });
+      setSelectedTrackId(null);
+    } else {
+      player.configure({ abr: { enabled: false } });
+      player.selectVariantTrack(levelObj.track, true);
+      setSelectedTrackId(levelObj.id);
+      setActiveHeight(levelObj.height);
     }
-    setSelectedLevel(levelIndex);
+    setSettingsPanel(null);
+  };
+
+  const handleSelectTextTrack = (trackId) => {
+    const player = playerRef.current;
+    if (!player) return;
+
+    if (!trackId) {
+      player.setTextTrackVisibility(false);
+      setActiveTextTrackId(null);
+    } else {
+      const target = (player.getTextTracks() || []).find((t) => t.id === trackId);
+      if (target) {
+        player.selectTextTrack(target);
+        player.setTextTrackVisibility(true);
+        setActiveTextTrackId(target.id);
+      }
+    }
     setSettingsPanel(null);
   };
 
@@ -362,7 +466,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
     }
   }, []);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = e.target?.tagName?.toLowerCase();
@@ -408,9 +511,7 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
     };
 
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     togglePlayPause,
     seekBy,
@@ -424,14 +525,15 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
   const bufferedPercent =
     duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
 
-  const activeAutoLevelObj = qualityLevels.find((l) => l.index === activeAutoLevel);
-  const selectedLevelObj = qualityLevels.find((l) => l.index === selectedLevel);
+  const selectedLevelObj = qualityLevels.find((l) => l.id === selectedTrackId);
   const activeQualityLabel =
-    selectedLevel === -1
-      ? activeAutoLevelObj
-        ? `Auto (${activeAutoLevelObj.label})`
+    selectedTrackId === null
+      ? activeHeight
+        ? `Auto (${activeHeight}p)`
         : 'Auto'
       : selectedLevelObj?.label || 'Auto';
+
+  const activeTextTrackObj = textTracks.find((t) => t.id === activeTextTrackId);
 
   const VolumeIcon =
     isMuted || volume === 0 ? VolumeX : volume < 0.5 ? Volume1 : Volume2;
@@ -445,7 +547,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
       }}
       className="group relative aspect-video w-full select-none overflow-hidden rounded-xl bg-black ring-1 ring-white/10"
     >
-      {/* Video Element (no native controls; custom controls below) */}
       <video
         ref={videoRef}
         poster={posterUrl || undefined}
@@ -495,14 +596,22 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
         className="h-full w-full cursor-pointer object-contain"
       />
 
-      {/* Buffering Spinner */}
+      {drmEnabled && (
+        <div
+          title="Encrypted with CENC ClearKey DRM"
+          className="pointer-events-none absolute top-3 left-3 z-10 inline-flex items-center gap-1 rounded-md border border-emerald-400/30 bg-black/65 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-300 backdrop-blur-sm"
+        >
+          <Lock className="h-3 w-3" />
+          <span>DRM</span>
+        </div>
+      )}
+
       {isBuffering && !playerError && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
           <Loader2 className="h-12 w-12 animate-spin text-white drop-shadow" />
         </div>
       )}
 
-      {/* Center Play Overlay when paused at start */}
       {!isPlaying && !isBuffering && !playerError && currentTime === 0 && (
         <button
           type="button"
@@ -514,7 +623,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
         </button>
       )}
 
-      {/* Brief Action Feedback Pill */}
       {feedbackBadge && (
         <div
           key={feedbackBadge.id}
@@ -524,7 +632,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
         </div>
       )}
 
-      {/* Fatal Error Overlay */}
       {playerError && (
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/85 px-6 text-center">
           <AlertCircle className="h-10 w-10 text-rose-400" />
@@ -544,7 +651,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
         </div>
       )}
 
-      {/* Settings Popover Menu */}
       {settingsPanel && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -574,6 +680,28 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
                   <ChevronRight className="h-3.5 w-3.5" />
                 </span>
               </button>
+              {textTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsPanel('subtitles')}
+                  className="flex w-full items-center justify-between px-3.5 py-2.5 hover:bg-white/10"
+                >
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Subtitles className="h-3.5 w-3.5" />
+                    Subtitles
+                  </span>
+                  <span className="flex items-center gap-1 text-[#AAAAAA]">
+                    {activeTextTrackObj?.label || 'Off'}
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </span>
+                </button>
+              )}
+              <div className="flex items-center justify-between border-t border-white/10 px-3.5 py-2 text-[11px] text-[#AAAAAA]">
+                <span>Protection</span>
+                <span className={drmEnabled ? 'text-emerald-300' : 'text-zinc-400'}>
+                  {drmEnabled ? 'ClearKey DRM' : 'Signed Cookies'}
+                </span>
+              </div>
             </div>
           )}
 
@@ -618,28 +746,64 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
               <div className="max-h-56 overflow-y-auto py-1">
                 <button
                   type="button"
-                  onClick={() => handleSelectQuality(-1)}
+                  onClick={() => handleSelectQuality(null)}
                   className="flex w-full items-center justify-between px-3.5 py-2 hover:bg-white/10"
                 >
                   <span>
                     Auto
-                    {activeAutoLevelObj && selectedLevel === -1
-                      ? ` (${activeAutoLevelObj.label})`
-                      : ''}
+                    {activeHeight && selectedTrackId === null ? ` (${activeHeight}p)` : ''}
                   </span>
-                  {selectedLevel === -1 && (
+                  {selectedTrackId === null && (
                     <Check className="h-3.5 w-3.5 text-[#FF0000]" />
                   )}
                 </button>
                 {qualityLevels.map((lvl) => (
                   <button
-                    key={lvl.index}
+                    key={lvl.id}
                     type="button"
-                    onClick={() => handleSelectQuality(lvl.index)}
+                    onClick={() => handleSelectQuality(lvl)}
                     className="flex w-full items-center justify-between px-3.5 py-2 hover:bg-white/10"
                   >
                     <span>{lvl.label}</span>
-                    {selectedLevel === lvl.index && (
+                    {selectedTrackId === lvl.id && (
+                      <Check className="h-3.5 w-3.5 text-[#FF0000]" />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {settingsPanel === 'subtitles' && (
+            <div className="py-1.5">
+              <button
+                type="button"
+                onClick={() => setSettingsPanel('main')}
+                className="flex w-full items-center gap-1.5 border-b border-white/10 px-3 py-2 font-semibold text-[#F1F1F1] hover:bg-white/10"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>Subtitles</span>
+              </button>
+              <div className="max-h-56 overflow-y-auto py-1">
+                <button
+                  type="button"
+                  onClick={() => handleSelectTextTrack(null)}
+                  className="flex w-full items-center justify-between px-3.5 py-2 hover:bg-white/10"
+                >
+                  <span>Off</span>
+                  {activeTextTrackId === null && (
+                    <Check className="h-3.5 w-3.5 text-[#FF0000]" />
+                  )}
+                </button>
+                {textTracks.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleSelectTextTrack(t.id)}
+                    className="flex w-full items-center justify-between px-3.5 py-2 hover:bg-white/10"
+                  >
+                    <span>{t.label}</span>
+                    {activeTextTrackId === t.id && (
                       <Check className="h-3.5 w-3.5 text-[#FF0000]" />
                     )}
                   </button>
@@ -650,7 +814,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
         </div>
       )}
 
-      {/* Bottom Controls Overlay */}
       <div
         onClick={(e) => e.stopPropagation()}
         className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 pb-2.5 pt-10 transition-opacity duration-200 ${
@@ -659,7 +822,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
             : 'pointer-events-none opacity-0'
         }`}
       >
-        {/* Interactive Progress / Buffered Bar */}
         <div
           ref={progressBarRef}
           onPointerDown={handleBarPointerDown}
@@ -673,7 +835,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
           tabIndex={0}
           className="group/bar relative mb-2 flex h-4 cursor-pointer items-center"
         >
-          {/* Hover Timestamp Tooltip */}
           {hoverPercent !== null && duration > 0 && (
             <div
               style={{ left: `${hoverPercent}%` }}
@@ -683,34 +844,26 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
             </div>
           )}
 
-          {/* Track */}
           <div className="relative h-1 w-full overflow-hidden rounded-full bg-white/25 transition-all group-hover/bar:h-1.5">
-            {/* Buffered ahead */}
             <div
               style={{ width: `${bufferedPercent}%` }}
               className="absolute inset-y-0 left-0 bg-white/45 transition-[width] duration-150"
             />
-            {/* Played */}
             <div
               style={{ width: `${playedPercent}%` }}
               className="absolute inset-y-0 left-0 bg-[#FF0000]"
             />
           </div>
 
-          {/* Scrubber Dot */}
           <div
             style={{ left: `${playedPercent}%` }}
             className={`pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full bg-[#FF0000] shadow transition-transform ${
-              isScrubbing
-                ? 'scale-110'
-                : 'scale-0 group-hover/bar:scale-100'
+              isScrubbing ? 'scale-110' : 'scale-0 group-hover/bar:scale-100'
             }`}
           />
         </div>
 
-        {/* Control Buttons Row */}
         <div className="flex items-center justify-between gap-2 text-white">
-          {/* Left Controls: Play/Pause, -10s, +10s, Volume, Time */}
           <div className="flex items-center gap-1 sm:gap-2">
             <button
               type="button"
@@ -747,7 +900,6 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
               <RotateCw className="h-4 w-4" />
             </button>
 
-            {/* Volume */}
             <div className="group/vol flex items-center gap-1.5">
               <button
                 type="button"
@@ -770,21 +922,17 @@ export default function HlsVideoPlayer({ streamUrl, posterUrl, title }) {
               />
             </div>
 
-            {/* Time */}
             <span className="ml-1 font-mono text-xs text-zinc-200 tabular-nums">
               {formatTime(currentTime)} / {formatTime(duration)}
             </span>
           </div>
 
-          {/* Right Controls: Settings, PiP, Fullscreen */}
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() =>
-                setSettingsPanel((prev) => (prev ? null : 'main'))
-              }
+              onClick={() => setSettingsPanel((prev) => (prev ? null : 'main'))}
               aria-label="Player settings"
-              title="Settings (Quality & Speed)"
+              title="Settings (Quality, Speed & Subtitles)"
               className={`rounded-lg p-1.5 transition-transform hover:bg-white/15 ${
                 settingsPanel ? 'rotate-45 text-white' : ''
               }`}

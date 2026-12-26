@@ -7,9 +7,10 @@ import Redis from 'ioredis';
 import { MongoClient } from 'mongodb';
 import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
-  buildFfmpegArgs,
-  buildMasterPlaylist,
+  buildMp4FfmpegArgs,
+  buildShakaPackagerArgs,
   buildThumbnailArgs,
+  generateClearKeyPair,
   parseProbeMetadata,
   selectDownwardLadder,
 } from './transcodePlan.js';
@@ -123,26 +124,31 @@ async function collectFiles(dir, prefix) {
 
 async function uploadDirectoryToS3(localDir, outputBucket, s3Prefix, concurrency = 12) {
   const allFiles = await collectFiles(localDir, s3Prefix);
-  // Upload segments/init.mp4/thumbnail before .m3u8 playlists so manifests never reference missing files
-  allFiles.sort((a, b) => Number(a.name.endsWith('.m3u8')) - Number(b.name.endsWith('.m3u8')));
+  const isManifestFile = (name) => name.endsWith('.m3u8') || name.endsWith('.mpd');
+  // Upload segments/init.mp4/thumbnail before .m3u8/.mpd manifests so players never reference missing files
+  allFiles.sort((a, b) => Number(isManifestFile(a.name)) - Number(isManifestFile(b.name)));
 
   let index = 0;
   async function worker() {
     while (index < allFiles.length) {
       const file = allFiles[index++];
       const isPlaylist = file.name.endsWith('.m3u8');
+      const isDashManifest = file.name.endsWith('.mpd');
+      const isManifest = isPlaylist || isDashManifest;
       const isJpeg = file.name.endsWith('.jpg') || file.name.endsWith('.jpeg');
       const contentType = isPlaylist
         ? 'application/vnd.apple.mpegurl'
-        : file.name.endsWith('.m4s')
-          ? 'video/iso.segment'
-          : file.name.endsWith('.mp4')
-            ? 'video/mp4'
-            : file.name.endsWith('.ts')
-              ? 'video/mp2t'
-              : isJpeg
-                ? 'image/jpeg'
-                : 'application/octet-stream';
+        : isDashManifest
+          ? 'application/dash+xml'
+          : file.name.endsWith('.m4s')
+            ? 'video/iso.segment'
+            : file.name.endsWith('.mp4')
+              ? 'video/mp4'
+              : file.name.endsWith('.ts')
+                ? 'video/mp2t'
+                : isJpeg
+                  ? 'image/jpeg'
+                  : 'application/octet-stream';
 
       await s3.send(
         new PutObjectCommand({
@@ -150,7 +156,7 @@ async function uploadDirectoryToS3(localDir, outputBucket, s3Prefix, concurrency
           Key: file.key,
           Body: createReadStream(file.fullPath),
           ContentType: contentType,
-          CacheControl: isPlaylist ? 'public, max-age=60' : 'public, max-age=31536000, immutable',
+          CacheControl: isManifest ? 'public, max-age=60' : 'public, max-age=31536000, immutable',
         })
       );
     }
@@ -165,6 +171,7 @@ async function processJob(rawJob, videos) {
   const workDir = path.join(WORK_ROOT, videoId);
   const ext = path.extname(s3Key) || '.mp4';
   const inputPath = path.join(workDir, `input${ext}`);
+  const intermediateDir = path.join(workDir, 'mp4');
   const outputDir = path.join(workDir, 'hls');
 
   const workerTaskId = await getEcsTaskId();
@@ -189,6 +196,7 @@ async function processJob(rawJob, videos) {
   }
 
   try {
+    await fs.mkdir(intermediateDir, { recursive: true });
     await fs.mkdir(outputDir, { recursive: true });
 
     console.log(`[${videoId}] Downloading s3://${bucket}/${s3Key}...`);
@@ -217,9 +225,9 @@ async function processJob(rawJob, videos) {
 
     let lastSentAt = 0;
     let lastPercent = 0;
-    const ffmpegArgs = buildFfmpegArgs({
+    const ffmpegArgs = buildMp4FfmpegArgs({
       inputPath,
-      outputDir,
+      intermediateDir,
       ladder,
       hasAudio: meta.hasAudio,
       isPortrait: meta.isPortrait,
@@ -228,23 +236,27 @@ async function processJob(rawJob, videos) {
       const match = /^out_time_(?:ms|us)=(\d+)$/.exec(line);
       if (!match) return;
       const outTimeSec = Number(match[1]) / 1_000_000;
-      const percent = Math.min(99, Math.max(0, Math.round((outTimeSec / meta.durationSeconds) * 100)));
+      const percent = Math.min(90, Math.max(0, Math.round((outTimeSec / meta.durationSeconds) * 90)));
       const now = Date.now();
-      if (percent > lastPercent && (now - lastSentAt >= 2000 || percent === 99)) {
+      if (percent > lastPercent && (now - lastSentAt >= 2000 || percent === 90)) {
         lastSentAt = now;
         lastPercent = percent;
         setVideoProgress(videoId, 'processing', percent).catch(() => {});
       }
     });
 
-    const masterContent = buildMasterPlaylist(
+    const { keyId, key } = generateClearKeyPair();
+    const packagerArgs = buildShakaPackagerArgs({
+      intermediateDir,
+      outputDir,
       ladder,
-      meta.isPortrait,
-      meta.hasAudio,
-      meta.width,
-      meta.height
-    );
-    await fs.writeFile(path.join(outputDir, 'master.m3u8'), masterContent, 'utf8');
+      hasAudio: meta.hasAudio,
+      keyId,
+      key,
+    });
+    console.log(`[${videoId}] Encrypting & packaging CENC ClearKey streams with Shaka Packager...`);
+    await setVideoProgress(videoId, 'processing', 93);
+    await runCommand('packager', packagerArgs, 5 * 60 * 1000);
 
     const thumbnailPath = path.join(outputDir, 'thumbnail.jpg');
     const thumbnailArgs = buildThumbnailArgs({
@@ -254,11 +266,12 @@ async function processJob(rawJob, videos) {
       isPortrait: meta.isPortrait,
     });
     console.log(`[${videoId}] Extracting thumbnail from source video...`);
+    await setVideoProgress(videoId, 'processing', 96);
     await runCommand('ffmpeg', thumbnailArgs, 30_000);
 
     const outputBucket = process.env.OUTPUT_S3_BUCKET_NAME || bucket;
     const outputPrefix = `processed/${videoId}`;
-    console.log(`[${videoId}] Uploading HLS output & thumbnail to s3://${outputBucket}/${outputPrefix}/...`);
+    console.log(`[${videoId}] Uploading encrypted DASH/HLS output & thumbnail to s3://${outputBucket}/${outputPrefix}/...`);
     await uploadDirectoryToS3(outputDir, outputBucket, outputPrefix);
 
     await videos.updateOne(
@@ -267,7 +280,15 @@ async function processJob(rawJob, videos) {
         $set: {
           status: 'processed',
           masterPlaylistKey: `${outputPrefix}/master.m3u8`,
+          dashManifestKey: `${outputPrefix}/manifest.mpd`,
           thumbnailKey: `${outputPrefix}/thumbnail.jpg`,
+          drm: {
+            enabled: true,
+            scheme: 'cenc',
+            system: 'org.w3.clearkey',
+            keyId,
+            key,
+          },
           resolutions: ladder.map((r) => r.label),
           durationSeconds: meta.durationSeconds,
           processedAt: new Date(),

@@ -2,8 +2,11 @@ import { describe, it, expect } from 'vitest';
 import {
   buildFfmpegArgs,
   buildMasterPlaylist,
+  buildMp4FfmpegArgs,
+  buildShakaPackagerArgs,
   buildThumbnailArgs,
   computeOutputDimensions,
+  generateClearKeyPair,
   parseProbeMetadata,
   selectAudioBitrate,
   selectDownwardLadder,
@@ -154,5 +157,45 @@ describe('transcodePlan', () => {
     });
     expect(shortArgs).toContain('00:00:00');
     expect(shortArgs).toContain('scale=-2:640');
+  });
+
+  it('generates valid 128-bit hex ClearKey pairs', () => {
+    const pair = generateClearKeyPair();
+    expect(pair.keyId).toMatch(/^[0-9a-f]{32}$/);
+    expect(pair.key).toMatch(/^[0-9a-f]{32}$/);
+    expect(pair.keyId).not.toBe(pair.key);
+  });
+
+  it('builds intermediate MP4 FFmpeg args and Shaka Packager CENC ClearKey args', () => {
+    const ladder = selectDownwardLadder(720);
+    const mp4Args = buildMp4FfmpegArgs({
+      inputPath: '/tmp/in.mp4',
+      intermediateDir: '/tmp/mp4',
+      ladder,
+      hasAudio: true,
+      isPortrait: false,
+    });
+    expect(mp4Args).toContain('/tmp/mp4/720p.mp4');
+    expect(mp4Args).toContain('/tmp/mp4/144p.mp4');
+    expect(mp4Args).toContain('/tmp/mp4/audio.mp4');
+
+    const { keyId, key } = generateClearKeyPair();
+    const packArgs = buildShakaPackagerArgs({
+      intermediateDir: '/tmp/mp4',
+      outputDir: '/tmp/hls',
+      ladder,
+      hasAudio: true,
+      keyId,
+      key,
+    });
+    const joined = packArgs.join(' ');
+    expect(joined).toContain('stream=video');
+    expect(joined).toContain('stream=audio');
+    expect(joined).toContain('--enable_raw_key_encryption');
+    expect(joined).toContain(`--keys label=:key_id=${keyId}:key=${key}`);
+    expect(joined).toContain('--protection_scheme cenc');
+    expect(joined).toContain('--clear_lead 0');
+    expect(joined).toContain('--mpd_output /tmp/hls/manifest.mpd');
+    expect(joined).toContain('--hls_master_playlist_output /tmp/hls/master.m3u8');
   });
 });

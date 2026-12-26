@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 export const ABR_RUNGS = [
   {
     height: 1080,
@@ -278,4 +280,113 @@ export function buildThumbnailArgs({ inputPath, outputPath, durationSeconds, isP
     '3',
     outputPath,
   ];
+}
+
+/**
+ * Generates a unique 128-bit ClearKey content key pair (32-char lowercase hex each).
+ */
+export function generateClearKeyPair() {
+  return {
+    keyId: crypto.randomBytes(16).toString('hex'),
+    key: crypto.randomBytes(16).toString('hex'),
+  };
+}
+
+/**
+ * Encodes each ABR video rung (and optional loudness-normalized audio track) to
+ * intermediate MP4 files ready for Shaka Packager CENC encryption & packaging.
+ */
+export function buildMp4FfmpegArgs({ inputPath, intermediateDir, ladder, hasAudio, isPortrait }) {
+  const splitLabels = ladder.map((_, i) => `[v${i}]`).join('');
+  const scaleFilters = ladder
+    .map((rung, i) => {
+      const scaleExpr = isPortrait ? `scale=${rung.height}:-2` : `scale=-2:${rung.height}`;
+      return `[v${i}]${scaleExpr}[v${i}out]`;
+    })
+    .join(';');
+
+  const filterComplex = `[0:v]split=${ladder.length}${splitLabels};${scaleFilters}`;
+  const args = ['-y', '-progress', 'pipe:1', '-nostats', '-i', inputPath, '-filter_complex', filterComplex];
+
+  ladder.forEach((rung, i) => {
+    args.push(
+      '-map', `[v${i}out]`,
+      '-an',
+      '-c:v', 'libx264',
+      '-preset', 'veryfast',
+      '-profile:v', 'main',
+      '-level:v', rung.level,
+      '-pix_fmt', 'yuv420p',
+      '-b:v', rung.videoBitrate,
+      '-maxrate', rung.maxrate,
+      '-bufsize', rung.bufsize,
+      '-force_key_frames', 'expr:gte(t,n_forced*2)',
+      '-sc_threshold', '0',
+      '-movflags', '+faststart',
+      `${intermediateDir}/${rung.label}.mp4`
+    );
+  });
+
+  if (hasAudio) {
+    const audioBitrate = selectAudioBitrate(ladder);
+    args.push(
+      '-map', '0:a:0',
+      '-vn',
+      '-c:a', 'aac',
+      '-b:a', audioBitrate,
+      '-ac', '2',
+      '-af', LOUDNORM_FILTER,
+      '-ar', AUDIO_SAMPLE_RATE,
+      '-movflags', '+faststart',
+      `${intermediateDir}/audio.mp4`
+    );
+  }
+
+  return args;
+}
+
+/**
+ * Builds Shaka Packager CLI arguments to encrypt and segment intermediate MP4s into
+ * CENC ClearKey-encrypted fMP4 chunks with both DASH (manifest.mpd) and HLS (master.m3u8).
+ */
+export function buildShakaPackagerArgs({
+  intermediateDir,
+  outputDir,
+  ladder,
+  hasAudio,
+  keyId,
+  key,
+  segmentDurationSec = 4,
+}) {
+  const args = [];
+
+  for (const rung of ladder) {
+    args.push(
+      `in=${intermediateDir}/${rung.label}.mp4,stream=video,init_segment=${outputDir}/${rung.label}/init.mp4,segment_template=${outputDir}/${rung.label}/seg_$Number%03d$.m4s,playlist_name=${rung.label}/index.m3u8`
+    );
+  }
+
+  if (hasAudio) {
+    args.push(
+      `in=${intermediateDir}/audio.mp4,stream=audio,init_segment=${outputDir}/audio/init.mp4,segment_template=${outputDir}/audio/seg_$Number%03d$.m4s,playlist_name=audio/index.m3u8,hls_group_id=audio,hls_name=Default`
+    );
+  }
+
+  args.push(
+    '--segment_duration',
+    String(segmentDurationSec),
+    '--enable_raw_key_encryption',
+    '--keys',
+    `label=:key_id=${keyId}:key=${key}`,
+    '--protection_scheme',
+    'cenc',
+    '--clear_lead',
+    '0',
+    '--mpd_output',
+    `${outputDir}/manifest.mpd`,
+    '--hls_master_playlist_output',
+    `${outputDir}/master.m3u8`
+  );
+
+  return args;
 }

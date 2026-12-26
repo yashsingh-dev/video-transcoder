@@ -28,7 +28,7 @@ const listVideos = asyncHandler(async (req, res) => {
 const getVideoById = asyncHandler(async (req, res) => {
     const video = await videoService.getVideoById(req.params.videoId);
 
-    if (video.status === 'processed' && video.streamUrl) {
+    if (video.status === 'processed' && (video.streamUrl || video.dashUrl)) {
         const ttlSeconds = Math.max(7200, (video.durationSeconds || 0) * 2);
         const signed = createSignedCookiesForVideo(video.videoId, { ttlSeconds });
 
@@ -61,10 +61,18 @@ const getBatchVideoStatuses = asyncHandler(async (req, res) => {
     return response(res, 200, 'Batch video statuses fetched successfully.', result);
 });
 
+const getClearKeyLicense = asyncHandler(async (req, res) => {
+    const license = await videoService.issueClearKeyLicense(req.params.videoId, req.body.kids);
+    // W3C EME / Shaka Player expects raw JWK Set JSON directly (no API envelope)
+    res.set('Cache-Control', 'no-store');
+    return res.status(200).json(license);
+});
+
 export default {
     requestBatchPresignedUrls,
     failUpload,
     listVideos,
     getVideoById,
-    getBatchVideoStatuses
+    getBatchVideoStatuses,
+    getClearKeyLicense
 };

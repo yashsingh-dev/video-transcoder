@@ -8,7 +8,8 @@ vi.mock('../../src/services/v1/video.service.js', () => ({
         createBatchPresignedUploads: vi.fn(),
         failUpload: vi.fn(),
         listVideos: vi.fn(),
-        getVideoById: vi.fn()
+        getVideoById: vi.fn(),
+        issueClearKeyLicense: vi.fn()
     }
 }));
 
@@ -231,5 +232,35 @@ describe('Video API integration', () => {
         expect(res.status).toBe(400);
         expect(res.body.success).toBe(false);
         expect(videoService.listVideos).not.toHaveBeenCalled();
+    });
+
+    it('POST /api/v1/videos/:videoId/license returns raw W3C ClearKey JWK Set JSON', async () => {
+        const videoId = generateVideoId();
+        videoService.issueClearKeyLicense.mockResolvedValue({
+            keys: [{ kty: 'oct', kid: 'abc', k: 'xyz' }],
+            type: 'temporary'
+        });
+
+        const res = await request(app)
+            .post(`/api/v1/videos/${videoId}/license`)
+            .send({ kids: ['abc'], type: 'temporary' });
+
+        expect(res.status).toBe(200);
+        expect(res.headers['cache-control']).toBe('no-store');
+        expect(res.body).toEqual({
+            keys: [{ kty: 'oct', kid: 'abc', k: 'xyz' }],
+            type: 'temporary'
+        });
+        expect(videoService.issueClearKeyLicense).toHaveBeenCalledWith(videoId, ['abc']);
+    });
+
+    it('POST /api/v1/videos/:videoId/license rejects empty kids array with 400', async () => {
+        const videoId = generateVideoId();
+        const res = await request(app)
+            .post(`/api/v1/videos/${videoId}/license`)
+            .send({ kids: [] });
+
+        expect(res.status).toBe(400);
+        expect(videoService.issueClearKeyLicense).not.toHaveBeenCalled();
     });
 });

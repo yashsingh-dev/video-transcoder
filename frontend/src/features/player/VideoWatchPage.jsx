@@ -9,8 +9,9 @@ import {
   UploadCloud,
   XCircle,
 } from 'lucide-react';
+import { API_BASE_URL } from '../../config/constants';
 import { fetchVideoById } from '../../api';
-import HlsVideoPlayer from './HlsVideoPlayer';
+import ShakaVideoPlayer from './ShakaVideoPlayer';
 
 const STATUS_BADGES = {
   uploading: {
@@ -139,7 +140,12 @@ export default function VideoWatchPage({
 
   const thumbnailSrc = video?.thumbnailUrl || null;
   const showThumbnail = Boolean(thumbnailSrc) && !imgError;
-  const isPlayable = statusKey === 'processed' && Boolean(video?.streamUrl);
+  const manifestUrl = video?.drmEnabled && video?.dashUrl ? video.dashUrl : video?.streamUrl;
+  const isPlayable = statusKey === 'processed' && Boolean(manifestUrl);
+  const licenseUrl =
+    video?.drmEnabled && video?.licensePath
+      ? `${API_BASE_URL}${video.licensePath}`
+      : null;
   const resolutions = Array.isArray(video?.resolutions) ? video.resolutions : [];
   const upNext = relatedVideos.filter((v) => v.videoId !== videoId).slice(0, 10);
 
@@ -169,13 +175,16 @@ export default function VideoWatchPage({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Primary Column: 16:9 Stage + Title + Description */}
           <div className="space-y-4 lg:col-span-8">
-            {/* 16:9 HLS Player or Status Placeholder */}
+            {/* 16:9 Shaka Player (ClearKey DRM DASH + legacy HLS) or Status Placeholder */}
             {isPlayable ? (
-              <HlsVideoPlayer
-                key={video.streamUrl}
-                streamUrl={video.streamUrl}
+              <ShakaVideoPlayer
+                key={manifestUrl}
+                manifestUrl={manifestUrl}
                 posterUrl={video.thumbnailUrl}
                 title={video.title}
+                drmEnabled={Boolean(video.drmEnabled)}
+                drmSystem={video.drmSystem || 'org.w3.clearkey'}
+                licenseUrl={licenseUrl}
               />
             ) : (
               <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black ring-1 ring-white/10">

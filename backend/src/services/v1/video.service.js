@@ -7,6 +7,7 @@ import { generateVideoId } from '../../utils/videoId.utils.js';
 import { CONSTANTS } from '../../config/constants.js';
 import { getS3Client } from '../../lib/s3Client.js';
 import { getRedisClient } from '../../db/redis.js';
+import { buildClearKeyLicenseResponse } from '../../utils/clearKey.utils.js';
 
 const { STATUS, ALLOWED_FORMATS, MIN_SIZE_BYTES, MAX_SIZE_BYTES, MAX_BATCH_FILES } = CONSTANTS.VIDEO;
 
@@ -50,11 +51,16 @@ function serializeVideo(doc) {
 }
 
 function serializeVideoDetail(doc) {
+    const drmEnabled = Boolean(doc.drm?.enabled);
     return {
         ...serializeVideo(doc),
         description: doc.description ?? '',
         resolutions: doc.resolutions ?? [],
         streamUrl: buildCloudFrontUrl(doc.masterPlaylistKey),
+        dashUrl: buildCloudFrontUrl(doc.dashManifestKey),
+        drmEnabled,
+        drmSystem: drmEnabled ? (doc.drm?.system || 'org.w3.clearkey') : null,
+        licensePath: drmEnabled ? `/videos/${encodeURIComponent(doc.videoId)}/license` : null,
         uploadedAt: doc.uploadedAt ?? null,
         processedAt: doc.processedAt ?? null
     };
@@ -204,7 +210,7 @@ export async function listVideos({ page = 1, limit = 20, status, search } = {}) 
 
     const [videos, total, statusGroups] = await Promise.all([
         VideoModel.find(filter)
-            .select('-description -masterPlaylistKey -originalFileName -queuedInRedis -resolutions -uploadedAt -processedAt')
+            .select('-description -masterPlaylistKey -dashManifestKey -drm -originalFileName -queuedInRedis -resolutions -uploadedAt -processedAt')
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(safeLimit)
@@ -292,10 +298,37 @@ export async function getBatchVideoStatuses(videoIds) {
     return { statuses };
 }
 
+export async function issueClearKeyLicense(videoId, requestedKids) {
+    const video = await VideoModel.findOne({ videoId })
+        .select('videoId status drm.enabled +drm.keyId +drm.key')
+        .lean();
+
+    if (!video) {
+        throw new ApiError(404, 'Video not found.');
+    }
+
+    if (video.status !== STATUS.PROCESSED || !video.drm?.enabled) {
+        throw new ApiError(409, 'DRM license is not available for this video.');
+    }
+
+    const license = buildClearKeyLicenseResponse(
+        requestedKids,
+        video.drm.keyId,
+        video.drm.key
+    );
+
+    if (!license) {
+        throw new ApiError(403, 'Requested key ID does not match this video.');
+    }
+
+    return license;
+}
+
 export default {
     createBatchPresignedUploads,
     failUpload,
     listVideos,
     getVideoById,
-    getBatchVideoStatuses
+    getBatchVideoStatuses,
+    issueClearKeyLicense
 };

@@ -108,3 +108,11 @@ export const batchVideoStatusSchema = z.object({
         .min(1, 'At least 1 videoId is required.')
         .max(50, 'Cannot query more than 50 videos at one time.')
 });
+
+export const clearKeyLicenseSchema = z.object({
+    kids: z
+        .array(z.string().trim().min(1, 'Key ID cannot be empty.'))
+        .min(1, 'At least 1 key ID is required.')
+        .max(20, 'Cannot request more than 20 keys at once.'),
+    type: z.string().trim().optional()
+});

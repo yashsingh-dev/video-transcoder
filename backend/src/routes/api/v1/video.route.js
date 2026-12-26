@@ -3,6 +3,7 @@ import videoController from '../../../controllers/v1/video.controller.js';
 import validate from '../../../middlewares/validate.middleware.js';
 import {
     batchVideoStatusSchema,
+    clearKeyLicenseSchema,
     existingVideoIdParamSchema,
     failUploadSchema,
     listVideosQuerySchema,
@@ -23,6 +24,13 @@ router.post(
     '/presigned-urls/batch',
     validate(requestBatchPresignedUrlsSchema, 'body'),
     videoController.requestBatchPresignedUrls
+);
+
+router.post(
+    '/:videoId/license',
+    validate(existingVideoIdParamSchema, 'params'),
+    validate(clearKeyLicenseSchema, 'body'),
+    videoController.getClearKeyLicense
 );
 
 router.post(
