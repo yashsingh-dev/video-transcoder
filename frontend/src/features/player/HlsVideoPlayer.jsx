@@ -18,7 +18,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { toProxiedCdnUrl } from '../config/constants';
+import { toProxiedCdnUrl } from '../../config/constants';
 
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 

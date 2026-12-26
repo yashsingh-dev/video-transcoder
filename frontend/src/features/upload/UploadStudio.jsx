@@ -22,13 +22,13 @@ import {
   MIN_VIDEO_SIZE_BYTES,
   SUPPORTED_FORMAT_LABELS,
   resolveAllowedMimeType,
-} from '../config/constants';
-import { generateVideoId } from '../utils/videoId';
+} from '../../config/constants';
+import { generateVideoId } from '../../utils/videoId';
 import {
   failVideoUpload,
   requestBatchPresignedUploads,
   uploadFileToS3,
-} from '../services/videoApi';
+} from '../../api';
 
 function formatFileSize(bytes) {
   if (!bytes || bytes === 0) return '0 B';

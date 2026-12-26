@@ -9,7 +9,7 @@ import {
   UploadCloud,
   XCircle,
 } from 'lucide-react';
-import { fetchVideoById } from '../services/videoApi';
+import { fetchVideoById } from '../../api';
 import HlsVideoPlayer from './HlsVideoPlayer';
 
 const STATUS_BADGES = {
